@@ -279,6 +279,12 @@ def mutate(request: dict) -> dict:
             # a rename or model save keeps a saved list; any other hand-edited value is dropped here
             if previous and isinstance(previous.get("models"), list) and previous["models"]:
                 profile["models"] = list(previous["models"])
+                # the saved list is what the service offered, and /model already refuses anything outside it;
+                # checking it here keeps a typed connection name or stray text out of config.model
+                if config.get("model") is not None:
+                    require(config["model"] in profile["models"],
+                            f"{config['model']} is not a model this connection lists. Pick one of its saved "
+                            "models, or list its models again if the service now serves it.")
             profiles[cid] = profile
             if request.get("default") is True:
                 activate(data, cid)
