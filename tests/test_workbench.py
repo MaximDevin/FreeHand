@@ -81,6 +81,15 @@ def test_explorer_independent_of_replies_and_symlink_boundaries(client, tmp_path
     assert get(client, "files", sid, root="session")[1]["root"].endswith(sid)
 
 
+def test_csv_view_answers_unparsable_csv_like_the_file_preview(client):
+    sid = create(client, True)
+    cwd = client.hub.controller(sid).cwd
+    (cwd / "wide.csv").write_text("a," + "x" * 140_000 + "\n", encoding="utf-8")
+    status, data = get(client, "csv", sid, path="wide.csv")
+    assert status == 415 and data["error"] == "The CSV could not be parsed."
+    assert client.request(f"/api/sessions/{sid}/file-preview?path=wide.csv")[0] == 415
+
+
 def test_pdf_is_data_only_with_size_and_magic_checks(client):
     sid = create(client)
     path = client.hub.cwd / "report.pdf"
