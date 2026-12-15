@@ -306,6 +306,9 @@ def mutate(request: dict) -> dict:
                 config = profiles[cid].setdefault("config", {})
                 if config.get("model") not in models:
                     config.pop("model", None)
+                    if cid == data.get("active_connection"):
+                        # The active connection keeps a flat copy too; sync_connection would copy it back.
+                        data.pop("model", None)
             else:
                 profiles[cid].pop("models", None)
         else:
