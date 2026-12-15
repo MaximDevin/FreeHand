@@ -350,11 +350,16 @@ class Responses:
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
         # Trace once before trying WebSocket so an HTTP fallback can reuse the traced bytes.
-        encoded_body = _encode_and_trace(agent, body, "input")
+        encoded_body: bytes | None = _encode_and_trace(agent, body, "input")
         if self.steerable(agent):
             ws = _wsclient()
+
+            def release_http_body() -> None:
+                nonlocal encoded_body
+                encoded_body = None
+
             try:
-                return self.send_ws(agent, url, headers, body)
+                return self.send_ws(agent, url, headers, body, on_sent=release_http_body)
             except ws.HandshakeError as exc:
                 if exc.status in (401, 429) or exc.status >= 500:
                     raise HTTPStatusError(exc.status, exc.body, _retry_after(exc.headers)) from None
@@ -388,7 +393,8 @@ class Responses:
         slug = str(cfg.get("model") or "").split("/")[-1].lower()
         return host == "api.openai.com" and bool(re.match(r"gpt-(?:[6-9]|\d{2,})(?:[.\-]|$)", slug))
 
-    def send_ws(self, agent: Any, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
+    def send_ws(self, agent: Any, url: str, headers: dict[str, str], body: dict[str, Any],
+                *, on_sent: Callable[[], None]) -> dict[str, Any]:
         """One model call over a WebSocket, steerable while it runs. A message the person sends meanwhile goes out as
         `response.steer`; once accepted, the service ends the response at its current item and continues in a new
         one that has the message. The responses of such a chain come back as one: their output items in order, with
@@ -433,6 +439,7 @@ class Responses:
             try:
                 agent._steer = steer                          # before the request: a message typed at once is not lost
                 ws.send_json(request)
+                on_sent()  # Drop the fallback payload before waiting for a potentially long response.
                 watch.start()
                 while True:
                     try:

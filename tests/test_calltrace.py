@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import weakref
 from http.server import BaseHTTPRequestHandler
 
+from fake_ws import FakeResponsesWS
 from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
@@ -116,6 +118,40 @@ def test_responses_websocket_fallback_traces_the_http_body_once(tmp_path, monkey
     assert trace.requests[1]["bytes"] == len(sent[0])
     assert json.dumps(trace.body(1)).encode("utf-8") == sent[0]
     assert encoded == sent
+
+
+def test_websocket_releases_http_body_before_waiting_for_reply(tmp_path, monkeypatch):
+    server = FakeResponsesWS([[say("done")]])
+    try:
+        h = make_session(tmp_path, server.url, mid_turn_steering=True)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.steerable = True
+        encode = mod._providers._encode_and_trace
+        websocket = mod._providers._wsclient().WebSocket
+        receive = websocket.recv_json
+        bodies = []
+        retained = []
+
+        def track_body(*args):
+            # A memoryview supports weak references without copying the payload.
+            body = memoryview(encode(*args))
+            bodies.append(weakref.ref(body))
+            return body
+
+        def check_before_receive(ws):
+            retained.append(any(ref() is not None for ref in bodies))
+            return receive(ws)
+
+        monkeypatch.setattr(mod._providers, "_encode_and_trace", track_body)
+        monkeypatch.setattr(websocket, "recv_json", check_before_receive)
+        assert agent.submit("hi") == ("replied", "done")
+    finally:
+        server.close()
+
+    assert len(bodies) == 1 and retained and not any(retained)
+    assert len(server.creates) == 1 and not server.http
 
 
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):
