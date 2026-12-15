@@ -349,10 +349,9 @@ class Responses:
             # 0 of 4 calls hit it on a 8K-token prefix; with it, 98% of the prefix was cached (2026-10-11).
             headers["session_id"] = str(uuid.UUID(agent.meta["session_id"]))
         url = str(cfg["api_base"]).rstrip("/") + "/responses"
-        try_websocket = self.steerable(agent)
-        if try_websocket:
-            # A failed WebSocket attempt and its HTTP fallback share a trace entry.
-            agent.sending(body, "input")
+        # Trace once before trying WebSocket so an HTTP fallback can reuse the traced bytes.
+        encoded_body = _encode_and_trace(agent, body, "input")
+        if self.steerable(agent):
             ws = _wsclient()
             try:
                 return self.send_ws(agent, url, headers, body)
@@ -367,7 +366,7 @@ class Responses:
         agent._last_transport = "http"
         agent._response_started = False
         out = _post(agent, url, headers, body, lambda resp: read_stream(resp, agent._on_stream),
-                    trace_key=None if try_websocket else "input")
+                    encoded_body=encoded_body)
         # read_stream returns only a completed or incomplete response; a service that ignored "stream" (or a JSON
         # route) answers with one object, which must be one too.
         return check_json_reply(out, lambda d: d.get("status") in ("completed", "incomplete")
@@ -705,12 +704,18 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
         backend.connect_tcp = connect_tcp
 
 
-def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any,
-          *, trace_key: str | None = None) -> dict[str, Any]:
-    """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
+def _encode_and_trace(agent: Any, body: dict[str, Any], trace_key: str | None) -> bytes:
     encoded_body = json.dumps(body).encode("utf-8")
     if trace_key is not None:
         agent.sending(body, trace_key, encoded_body=encoded_body)
+    return encoded_body
+
+
+def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], read_stream: Any,
+          *, trace_key: str | None = None, encoded_body: bytes | None = None) -> dict[str, Any]:
+    """POST a JSON body; read a stream when one was asked for (the ChatGPT route sends no Content-Type), else JSON."""
+    if encoded_body is None:
+        encoded_body = _encode_and_trace(agent, body, trace_key)
     req = urllib.request.Request(url, data=encoded_body, method="POST", headers=headers)
     if not req.has_header("User-agent"):
         req.add_header("User-Agent", agent.user_agent)

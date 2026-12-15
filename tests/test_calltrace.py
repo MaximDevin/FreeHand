@@ -81,6 +81,43 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
 
 
+def test_responses_websocket_fallback_traces_the_http_body_once(tmp_path, monkeypatch):
+    upgrades = []
+    sent: list[bytes] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            upgrades.append(self.headers.get("Upgrade"))
+            send_json(self, 404, {"error": "WebSocket unavailable"})
+
+        def do_POST(self):
+            sent.append(self.rfile.read(int(self.headers["Content-Length"])))
+            send_sse(self, stream_events(reply(1, [say("好了")])))
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, mid_turn_steering=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.steerable = True
+        with monkeypatch.context() as patch:
+            encoded = track_request_encodings(patch, "input")
+            assert agent.submit("读取结果") == ("replied", "好了")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert upgrades == ["websocket"] and len(sent) == 1
+    assert list(trace.requests) == [1] and trace.check(1)
+    assert trace.requests[1]["bytes"] == len(sent[0])
+    assert json.dumps(trace.body(1)).encode("utf-8") == sent[0]
+    assert encoded == sent
+
+
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):
     from freehand import cli, session
     from freehand.runtime.agent import Agent
