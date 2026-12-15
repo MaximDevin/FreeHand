@@ -287,6 +287,24 @@ def test_print_mode_reads_the_task_from_standard_input(tmp_path, monkeypatch, ca
     assert len(srv.requests) == 1
 
 
+def test_max_cost_usd_in_the_settings_caps_headless_and_interactive_sessions(tmp_path, monkeypatch, capsys):
+    srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 4)] + [[say("never reached")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.save_setting("max_cost_usd", 0.00001)
+        monkeypatch.chdir(tmp_path)
+        assert cli.main(["-p", "loop", "--json"]) == 0
+        events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    finally:
+        srv.close()
+    d = session.find(events[0]["id"])
+    assert d is not None and json.loads((d / "config.json").read_text())["max_cost_usd"] == 0.00001
+    assert events[-1]["status"] == "stopped_max_cost" and events[-1]["summary"] == "max_cost_usd=1e-05 reached"
+    assert len(srv.requests) == 1
+    # A spending limit is wanted whoever is watching, unlike max_turns.
+    assert session.new_config(tmp_path, interactive=True)["max_cost_usd"] == 0.00001
+
+
 def test_the_json_stream_opens_with_the_session_and_closes_with_the_result(tmp_path, monkeypatch, capsys):
     srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("said hi")], [say("Again.")]])
     try:
