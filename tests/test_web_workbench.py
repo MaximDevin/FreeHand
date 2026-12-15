@@ -103,7 +103,7 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
     assert not chrome_page.exceptions
 
 
-def test_terminal_ctrl_shift_v_is_left_to_the_browser_paste_event(client, chrome_page):
+def test_terminal_paste_shortcuts_are_left_to_the_browser_paste_event(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
     chrome_page.eval("freehandWorkbench.open('terminal')")
@@ -120,7 +120,10 @@ def test_terminal_ctrl_shift_v_is_left_to_the_browser_paste_event(client, chrome
             "return e.defaultPrevented; })()")
 
     assert key("V", ctrlKey=True, shiftKey=True) is False       # Chrome's paste shortcut on Windows/Linux
+    assert key("Insert", shiftKey=True) is False                # Shift-Insert, the other paste shortcut there
     assert chrome_page.eval("termInputs") == []
+    assert key("Insert", ctrlKey=True) is True                  # Ctrl-Insert still reaches the terminal
+    chrome_page.wait_for("termInputs.includes('\\x1b[2~')")
     assert key("v", ctrlKey=True) is True                       # Ctrl-V still reaches the shell as ^V
     chrome_page.wait_for("termInputs.includes('\\x16')")
 
