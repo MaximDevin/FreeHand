@@ -29,6 +29,20 @@ def test_settings_that_are_not_valid_json_stop_the_command_line_and_are_never_wr
     assert session.load_settings() == {}
 
 
+@pytest.mark.parametrize("value", ['"5"', "true", "-1"])
+def test_a_max_cost_usd_that_is_not_a_number_of_dollars_stops_the_command_line(isolated_home, capsys, value):
+    isolated_home.mkdir(parents=True)
+    (isolated_home / "config.json").write_text('{"max_cost_usd": %s}\n' % value)
+    assert cli.main(["status"]) == 2
+    assert "max_cost_usd must be a number of US dollars, 0 or more, or null" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [5, 0.25, 0, None])
+def test_a_max_cost_usd_in_dollars_or_null_is_accepted(isolated_home, value):
+    session.save_setting("max_cost_usd", value)
+    assert session.read_settings()["max_cost_usd"] == value
+
+
 def test_settings_must_be_a_json_object(isolated_home, capsys):
     isolated_home.mkdir(parents=True)
     (isolated_home / "config.json").write_text('["model"]\n')

@@ -180,6 +180,10 @@ def read_settings() -> dict[str, Any]:
         validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
+    cost = data.get("max_cost_usd")
+    # The runtime compares it with a float, so a string would raise mid-run and true would mean one dollar.
+    if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float)) or not cost >= 0):
+        raise SettingsError(f"{path}: max_cost_usd must be a number of US dollars, 0 or more, or null")
     return data
 
 
