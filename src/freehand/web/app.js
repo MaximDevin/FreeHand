@@ -721,6 +721,7 @@ let lastScrollTop = 0;                                // where the page last put
 const toBottom = () => {
   view.stuck = true;
   view.unseenContent = false;
+  if (view.replaying) return;  // drawHistory scrolls at the end; reading scrollHeight per event forces layout.
   log.scrollTop = log.scrollHeight;
   lastScrollTop = log.scrollTop;
   syncLatest();
