@@ -90,6 +90,7 @@ jobs:
   windows:
     name: Windows smoke
     needs: [scope, quality]
+    if: needs.scope.outputs.full == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -194,7 +195,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies]
+    needs: [scope, quality, core, browser, runtime-python39, install-script, desktop-dependencies, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
