@@ -847,7 +847,7 @@ class Agent:
             proc, resp, abort = self._proc, self._resp, self._abort
         if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                kill_group(proc)
             except (ProcessLookupError, PermissionError):
                 pass
         if abort is not None:
