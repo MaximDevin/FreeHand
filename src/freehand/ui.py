@@ -49,6 +49,7 @@ from freehand import (__version__, attachments, brand, cli, connections, export,
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
+from freehand.terminal_math import display_lines
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -451,6 +452,26 @@ def _display_link(href: str) -> str:
     # Only non-ASCII bytes: decoding %2F or %23 would change the path, and %1B could start a terminal command.
     path = re.split(r"[?#]", href, maxsplit=1)[0]
     return re.sub(r"(?i)(?:%[89a-f][0-9a-f])+", decode, path) + href[len(path):]
+def _math_lines(paragraph: Any) -> None:
+    # Use the source, not Markdown's unescaped text (notably for \[ and \]), but leave code to Markdown.
+    lines = paragraph.content.split("\n")
+    children = paragraph.children
+    breaks = [i for i, t in enumerate(children) if t.type in ("softbreak", "hardbreak") and not t.level]
+    if len(breaks) != len(lines) - 1:          # a code span or other inline markup crosses a line boundary
+        return
+    boundaries = [-1, *breaks, len(children)]
+    output = []
+    start = 0
+    for first, stop, text in display_lines(lines):
+        left, right = boundaries[first], boundaries[stop]
+        if left >= 0:
+            children[left].type = "hardbreak"
+        if right < len(children):
+            children[right].type = "hardbreak"
+        output.extend(children[start:left + 1])
+        output.append(paragraph.copy(type="text", content=text, children=None))
+        start = right
+    paragraph.children = output + children[start:]
 
 
 class Md(Markdown):
@@ -464,6 +485,10 @@ class Md(Markdown):
             for token in block.children or ():
                 if token.type == "link_open":
                     token.attrs["href"] = _display_link(str(token.attrs["href"]))
+        if "$$" in text or r"\[" in text:
+            for previous, token in zip(self.parsed, self.parsed[1:]):
+                if previous.type == "paragraph_open" and not previous.level and token.type == "inline":
+                    _math_lines(token)
 
 
 class Deferred:

@@ -63,6 +63,9 @@ input and a footer with the model, context use and cost.
 
 Short `mermaid` fences can show a text preview under the source: a linear flowchart or messages between two
 participants. Rendering is local. For other syntax or if the preview would wrap, only the source is shown.
+In terminal replies, simple equations on their own lines between `$$…$$` or `\[…\]` use Unicode symbols,
+subscripts and superscripts: `$$x^2 + y^2 = z^2$$` appears as `x² + y² = z²`. Unsupported expressions keep their source.
+`/copy` and the saved conversation still use the original Markdown.
 
 | Key | What it does |
 |---|---|
