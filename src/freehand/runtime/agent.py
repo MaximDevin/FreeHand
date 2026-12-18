@@ -1513,8 +1513,9 @@ class Agent:
         self._check_cancel()
         kept = json.loads(json.dumps(prepared["kept"]))
         if self.provider.name == _providers.ANTHROPIC:
-            # A thinking signature is bound to the content before it. Once that content is replaced by the
-            # summary, the kept blocks no longer verify and every request is rejected.
+            # Thinking is bound to the old prefix, and a signature is bound to the content before it: once the
+            # prefix is replaced by the summary, the kept blocks no longer verify. Work on copies: the archive
+            # and rollback need the original.
             self.provider.strip_reasoning(kept)
         replacement = [self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *kept]
@@ -1854,7 +1855,7 @@ class Agent:
         start_turn = self.meta["turn"]
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
-        overflow_compacted = False
+        rollback: tuple[list[dict[str, Any]], bool] | None = None
         while True:
             m = self.meta
             if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
@@ -1871,15 +1872,21 @@ class Agent:
             self.flush_notes()
             pending = self.take_pending()
             for text, images in pending:
-                self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))
+                message = self.provider.user([{"type": "input_text", "text": text}, *images])
+                self.items.append(message)
+                if rollback is not None:  # A message arrived while the forced summary was running.
+                    rollback[0].append(message)
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
             if pending:
                 # Make the merged user input visible to tools before the model can act on it.
                 self.save_transcript()
             m["turn"] += 1
-            if not overflow_compacted:
-                self.compact_context()
+            if rollback is None:
+                # The last accepted file can predate queued input or an unverified edit. Compaction replaces the list.
+                before = self.items, self.edited_pending
+                if self.compact_context():
+                    rollback = before
             if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(self.cfg["max_cost_usd"]):
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             reminder = None
@@ -1906,12 +1913,21 @@ class Agent:
                 if exc.status == 400 and re.search(r"\beffort\b|\breasoning_effort\b", exc.body, re.I):
                     return "error", self.failure_text(exc)
                 if _compaction.overflow(exc):
-                    if not overflow_compacted and self.compact_context(force=True):
-                        overflow_compacted = True
+                    if rollback is None and self.compact_context(force=True):
+                        rollback = before
                         continue
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                if rollback is not None and exc.rejects_transcript_edit():
+                    # Retrying the restored, over-threshold history would pay for the same summary again.
+                    self.items, self.edited_pending = rollback
+                    self.context_est = _compaction.context_tokens(self)
+                    self.journal("transcript_revert", reason="compaction", error=exc.body[:1500])
+                    self.save_transcript()
+                    self.save_meta()
+                    return "error", ("The service rejected the compacted conversation. Restored the original and "
+                                     "stopped to avoid repeated summary charges. " + self.failure_text(exc))
                 last_good = self.state_dir / "transcript.last_good.json"
                 if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
                     self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
@@ -1967,7 +1983,7 @@ class Agent:
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
             self.account(resp)
-            overflow_compacted = False
+            rollback = None
             if checkpoint is not None:
                 self.meta["compaction_usage"] = {**checkpoint, "tokens": m["last_context_tokens"]}
             refused = self.handle_refusal(resp)
