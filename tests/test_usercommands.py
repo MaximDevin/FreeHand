@@ -51,3 +51,8 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
     assert rc == 0 and summary == "ok"
     assert seen["hook_cwd"] == project
     assert seen["submitted"] == "Say hello to world"
+
+
+def test_arguments_may_follow_a_newline_or_a_tab(tmp_path, isolated_home):
+    for sep in ("\n", "\t", "  \n"):
+        assert usercommands.expand(tmp_path, f"/review{sep}check auth", project=False).endswith("\n\ncheck auth")
