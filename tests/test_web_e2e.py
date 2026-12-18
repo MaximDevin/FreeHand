@@ -1245,6 +1245,28 @@ def test_web_e2e_fast_toggles_the_responses_tier_from_the_composer(tmp_path, iso
             _press(chrome_page, "Enter", 13)
             chrome_page.wait_for(check)
         assert chrome_page.eval("document.body.innerText.includes('Fast mode: on')")
+def test_web_e2e_jobs_panel_lists_commands_and_detached_logs(tmp_path, isolated_home, chrome_page):
+    # Live browser: the model runs a detached-feeling command, and the Jobs tab shows it with its log tail.
+    srv = FakeResponses([[call("bash", 1, command="nohup echo hi > hi.log 2>&1 &")], [say("started")]])
+    httpd, hub = server.make_server(tmp_path, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(tmp_path, True)
+        chrome_page.navigate(server.address(httpd, hub))
+        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
+        chrome_page.eval("""(() => {
+            const inp = document.getElementById('input');
+            inp.value = 'start it';
+            inp.dispatchEvent(new Event('input'));
+            document.getElementById('composer').requestSubmit();
+        })()""")
+        chrome_page.wait_for("view.state && !view.state.busy && document.body.textContent.includes('started')")
+        chrome_page.eval("document.querySelector('[data-panel=\"jobs\"]').click()")
+        chrome_page.wait_for("Boolean(document.querySelector('.job'))")
+        text = chrome_page.eval("document.querySelector('.job').textContent")
+        assert "nohup echo hi" in text and "hi.log" in text, text
+        chrome_page.wait_for("document.querySelector('.job').textContent.includes('hi')")
         assert not chrome_page.exceptions, f"JS exceptions: {chrome_page.exceptions}"
     finally:
         httpd.shutdown()
