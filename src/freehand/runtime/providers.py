@@ -1966,10 +1966,20 @@ def api_key(env_name: str | None) -> str | None:
     <provider>` (auth.json)."""
     if not env_name:
         return None
-    if os.environ.get(env_name):
-        return os.environ[env_name]
-    try:
-        return _auth.Store().api_keys().get(env_name)
-    except Exception:  # noqa: BLE001  (a task container without a home directory: there is nothing saved to find)
-        return None
+    value = os.environ.get(env_name)
+    if not value:
+        try:
+            value = _auth.Store().api_keys().get(env_name)
+        except Exception:  # noqa: BLE001  (a task container without a home directory has no saved keys)
+            return None
+    return value.strip() if value else None
+
+
+def request_key(env_name: str | None) -> str | None:
+    """Validate only the selected key, not unrelated settings checked while choosing a sign-in."""
+    key = api_key(env_name)
+    # HTTP header errors can include the entire value. Reject it before handing it to the transport.
+    if key is not None and (not key or not key.isascii() or not key.isprintable()):
+        raise _auth.NeedLogin(f"Invalid API key for {env_name}; check the value for unexpected characters.")
+    return key
 
