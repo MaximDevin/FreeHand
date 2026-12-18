@@ -1900,7 +1900,10 @@ class Agent:
                     self.save_transcript()
             self.observe("model_call", turn=m["turn"])
             self.step_len = self.saved_len                # a mid-turn edit keeps the items added from here on
-            checkpoint = _compaction.usage_checkpoint(self) if _compaction.settings(self.cfg)["enabled"] else None
+            # With summaries off, the fallback still checks usage against a known window.
+            checkpoint = None
+            if self.cfg.get("context_window") or _compaction.settings(self.cfg)["enabled"]:
+                checkpoint = _compaction.usage_checkpoint(self)
             try:
                 # Keep the reminder across transport retries, then clear it before any recovery or compaction.
                 self.progress_reminder = reminder
