@@ -29,8 +29,9 @@ def test_requests_stream_and_share_one_prompt_cache_key(tmp_path):
     finally:
         srv.close()
     keys = {r["prompt_cache_key"] for r in srv.requests}
+    expected_id = str(uuid.UUID(meta(h)["session_id"]))
     assert all(r["stream"] is True for r in srv.requests)
-    assert keys == {meta(h)["session_id"]} and meta(h)["auth"] == "none"
+    assert keys == {expected_id} and meta(h)["auth"] == "none"
     assert all("session_id" not in {k.lower() for k in hd} for hd in srv.headers)
 
 
@@ -67,6 +68,13 @@ def test_stream_replaces_indexed_items_but_preserves_unindexed_items():
               done("updated", output_index=1), done("last"), {"type": "response.incomplete"}]
     result = providers.read_stream(io.BytesIO("".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()))
     assert result["output"] == [say(t) for t in ("first", "updated", "unindexed", "last")]
+
+
+def test_session_uuid_formats_hex_and_keeps_custom_strings():
+    from freehand.runtime import providers
+
+    assert providers._session_uuid("00000000000040008000000000000001") == "00000000-0000-4000-8000-000000000001"
+    assert providers._session_uuid("non-uuid-key") == "non-uuid-key"
 
 
 def test_stream_off_and_cache_key_off_send_plain_requests(tmp_path):
@@ -111,7 +119,8 @@ def test_session_id_header_is_scoped_to_openai_and_chatgpt(
     req = srv.requests[0]
     headers = {k.lower(): v for k, v in srv.headers[0].items()}
     if cache_key:
-        assert req["prompt_cache_key"] == ag.meta["session_id"]
+        # The cache key is the canonical hyphenated UUID, as the session_id header is (PR 28).
+        assert req["prompt_cache_key"] == str(uuid.UUID(ag.meta["session_id"]))
     else:
         assert "prompt_cache_key" not in req
     if expect_header:
@@ -138,7 +147,7 @@ def test_responses_gateway_rejecting_underscore_headers_still_gets_cache_key(tmp
         assert load_runtime(h).Agent(h).run() == 0
     finally:
         srv.close()
-    assert srv.requests[0]["prompt_cache_key"] == meta(h)["session_id"]
+    assert srv.requests[0]["prompt_cache_key"] == str(uuid.UUID(meta(h)["session_id"]))
     assert all("_" not in name for name in srv.headers[0])
 
 
