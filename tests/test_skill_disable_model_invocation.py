@@ -1,5 +1,7 @@
 """A skill marked `disable-model-invocation: true` stays available to the person but is not put in the model's
 context, the same way Claude Code and Pi treat that frontmatter field."""
+import codecs
+
 from freehand import session, usercommands
 
 
@@ -53,3 +55,21 @@ def test_utf8_bom_skill_preserves_front_matter_and_disable_model_invocation(tmp_
     assert "bom-manual" not in block
     assert "manual bom only" not in block
     assert "bom-manual" in [c["name"] for c in usercommands.available(tmp_path)]
+
+
+def test_bom_prefixed_skill_md_keeps_its_front_matter(tmp_path, isolated_home):
+    """A SKILL.md saved with a UTF-8 BOM (what Windows editors add) is read the same as a plain one."""
+    d = isolated_home / "skills" / "bom-skill"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_bytes(codecs.BOM_UTF8 + b"---\nname: bom-skill\n"
+                                 b"description: Saved with a UTF-8 BOM.\ndisable-model-invocation: true\n---\n# body\n")
+    _skill(isolated_home / "skills", "plain-skill", "name: plain-skill\ndescription: Saved without a BOM.")
+
+    listed = {s["name"]: s for s in session.skills(tmp_path)}
+
+    assert listed["plain-skill"]["description"] == "Saved without a BOM."
+    assert listed["bom-skill"]["description"] == "Saved with a UTF-8 BOM."
+    assert listed["bom-skill"]["model_invocation"] is False
+
+    block = session.context_block(tmp_path)
+    assert "bom-skill" not in block, "BOM-prefixed disable-model-invocation skill leaked into the model context"
