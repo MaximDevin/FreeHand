@@ -138,6 +138,9 @@ class Conversation:
             elif kind == "tool_end":
                 self.tool_update(event.get("output", ""), "completed" if event.get("ok") else "failed")
                 self.tool = None
+            elif kind == "user":
+                # The controller picked up a follow-up after the previous response finished.
+                self.status = "running"
             elif kind == "turn_end":
                 self.status = event["status"]
                 self.summary = str(event.get("summary") or "")
@@ -146,6 +149,18 @@ class Conversation:
                 if self.status not in ("replied", "interrupted", "error"):
                     self.text("agent_message_chunk", event.get("summary", ""))
 
+    def steer(self, blocks: Any) -> dict:
+        text, images = content(blocks)
+        if images or any(b["type"] != "text" for b in blocks):
+            raise RpcError(-32602, "Steering requires text blocks.")
+        # turn_end takes this same lock before the controller checks for leftovers.
+        # Do not take the controller lock here: events may be emitted under it.
+        with self.lock:
+            if not self.active or self.cancelled or self.status != "running":
+                raise RpcError(-32000, "No active prompt to steer.")
+            self.ctl.agent.queue_message(text)
+        return {"queued": True}
+
     def prompt(self, rid: Any, blocks: Any, finish: Callable[[Any, dict], None]) -> None:
         text, images = content(blocks)
         with self.lock:
@@ -153,7 +168,7 @@ class Conversation:
                 raise RpcError(-32000, "A prompt is already running in this session.")
             if session.credentials_problem(self.ctl.agent.cfg):
                 raise RpcError(-32000, "Authentication required. Run `freehand login` in a terminal first.")
-            self.active, self.cancelled, self.status, self.not_sent = True, False, "error", False
+            self.active, self.cancelled, self.status, self.not_sent = True, False, "running", False
         try:
             self.ctl.send(text, images)
         except Exception:
@@ -300,17 +315,20 @@ class Server:
             return {"protocolVersion": 1, "agentInfo": {"name": "freehand", "version": __version__},
                     "agentCapabilities": {"loadSession": True,
                                           "promptCapabilities": {"image": True, "embeddedContext": True},
+                                          "_meta": {"freehandTextSteer": True},
                                           "mcpCapabilities": {"http": True, "sse": False}}, "authMethods": []}
         if not self.initialized:
             raise RpcError(-32600, "Initialize the connection first.")
         if method in ("session/new", "session/load"):
             return self.open(params, load=method == "session/load")
-        if method not in ("session/prompt", "session/cancel"):
+        if method not in ("session/prompt", "session/cancel", "_freehand/steer"):
             raise RpcError(-32601, "Method not found")
         sid = string(params, "sessionId")
         conv = self.sessions.get(sid)
         if conv is None:
             raise RpcError(-32602, "Unknown sessionId; create or load the session first.")
+        if method == "_freehand/steer":
+            return conv.steer(params.get("prompt"))
         if method == "session/cancel":
             conv.cancel()
         else:
@@ -346,6 +364,8 @@ class Server:
         broker = acp_mcp.Broker(directory, specs)
         try:
             ctl = control.Controller(directory, cwd)
+            # ACP steers through transcript.json, never into a response already in flight.
+            ctl.agent.steerable = False
             if ctl.locked_elsewhere():
                 ctl.closed = True
                 raise RpcError(-32000, "Session is running in another Freehand process.")
