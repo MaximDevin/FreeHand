@@ -886,7 +886,6 @@ function markdown(source) {
     return { end: j, html: mathHtml(body.join("\n") + (bare ? close : ""), true, true) };
   };
   // CommonMark closing fence: same char, at least as long as the opener, followed only by whitespace.
-  const fenceClose = (open) => new RegExp(`^\\s*${open[0]}{${open.length},}\\s*$`);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const fence = line.match(/^\s*(```+|~~~+)\s*([\w+#.-]*)/);
