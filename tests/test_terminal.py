@@ -716,6 +716,7 @@ def test_copy_to_clipboard_uses_session_display(monkeypatch, wayland, x11, ssh, 
         calls.append(cmd[0])
         assert cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"])
         assert kwargs["input"] == text.encode()
+        assert kwargs["stdout"] == subprocess.DEVNULL
         assert kwargs["stderr"] == subprocess.DEVNULL
         if cmd[0] in failed:
             raise subprocess.CalledProcessError(1, cmd)

@@ -579,7 +579,8 @@ def copy_to_clipboard(text: str, output: Any) -> None:
         if not shutil.which(cmd[0]):
             continue
         try:
-            subprocess.run(cmd, input=text.encode(), stderr=subprocess.DEVNULL, timeout=2, check=True)
+            subprocess.run(cmd, input=text.encode(), stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=2, check=True)
             return
         except (OSError, subprocess.SubprocessError):
             continue
