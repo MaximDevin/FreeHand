@@ -421,3 +421,13 @@ def test_heic_transcodes_to_jpeg_via_pillow_decoder(tmp_path, monkeypatch):
     assert len(images) == 1 and images[0][0] == heic
     assert image_mime(images[0][1]) == "image/jpeg"
 
+def test_menu_in_the_middle_of_a_message_offers_skills_only(tmp_path):
+    from freehand import tui
+    area = tui.InputArea.__new__(tui.InputArea)
+    area.commands = {"/model": "m", "/deploy": "ship"}
+    area.skills = ["/deploy", "/debug"]
+    area.files = None
+    assert [m[0] for m in area._suggest("run /de")] == ["/deploy", "/debug"]
+    assert [m[0] for m in area._suggest("use /deploy then /de")] == ["/debug"]
+    assert area._suggest("run /mo") == []
+    assert [m[0] for m in area._suggest("/mo")] == ["/model"]

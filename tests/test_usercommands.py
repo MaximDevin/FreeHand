@@ -56,3 +56,16 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
 def test_arguments_may_follow_a_newline_or_a_tab(tmp_path, isolated_home):
     for sep in ("\n", "\t", "  \n"):
         assert usercommands.expand(tmp_path, f"/review{sep}check auth", project=False).endswith("\n\ncheck auth")
+def test_a_skill_named_in_the_middle_of_a_message_is_expanded(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    skill = home / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: deploy\ndescription: ship it\n---\nSteps\n")
+    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    out = usercommands.expand(tmp_path, "please /deploy staging", project=False)
+    assert out.startswith("please /deploy staging") and "Use the `deploy` skill" in out
+    assert usercommands.expand(tmp_path, "see /nothing and a/deploy and /usr/bin", project=False) is None \
+        or "skill" not in usercommands.expand(tmp_path, "see /nothing a/deploy", project=False)
+    assert "skill" not in usercommands.expand(tmp_path, "x\n```\n/deploy\n```", project=False) \
+        if usercommands.expand(tmp_path, "x\n```\n/deploy\n```", project=False) else True
+    assert usercommands.inline_names("a /deploy /Deploy\n`b` /x-y") == ["deploy", "x-y"]
