@@ -2151,7 +2151,9 @@ def api_key(env_name: str | None) -> str | None:
     <provider>` (auth.json)."""
     if not env_name:
         return None
-    value = os.environ.get(env_name)
+    # Surrounding whitespace is a file's line ending, not part of a key; an environment value of only
+    # whitespace is as good as unset and falls back to the saved key.
+    value = (os.environ.get(env_name) or "").strip()
     if not value:
         try:
             value = _auth.Store().api_keys().get(env_name)

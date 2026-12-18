@@ -1143,12 +1143,13 @@ class Agent:
             return _auth.Store().access_token(force_refresh), "chatgpt"
         if mode in ("auto", "api_key"):
             env = _providers.key_env(self.cfg, self.provider)
+            raw = _providers.api_key(env)
+            if raw and ("\n" in raw or "\r" in raw):
+                # http.client's header error would echo the whole key into logs and terminals, so fail first.
+                raise ModelError(0, f"the API key in {env} contains a line break (no valid key has one); "
+                                    "fix the variable's value or save the key again")
             key = _providers.request_key(env)
             if key:
-                if "\n" in key or "\r" in key:
-                    # http.client's header error would echo the whole key into logs and terminals, so fail first.
-                    raise ModelError(0, f"the API key in {env} contains a line break (no valid key has one); "
-                                        "fix the variable's value or save the key again")
                 return key, "api_key"
         return None, "none"
 
