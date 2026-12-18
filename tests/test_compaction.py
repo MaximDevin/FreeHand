@@ -551,3 +551,19 @@ def test_compaction_drops_thinking_bound_to_summarized_prefix_on_anthropic(tmp_p
                        for it in kept if isinstance(it.get("content"), list) for b in it["content"])
     finally:
         srv.close()
+def test_copilot_compaction_preserves_tool_calls_and_truncates_output():
+    items = [
+        user("earlier task"),
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "bash", "arguments": '{"command":"ls"}'}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "z" * 4000},
+    ]
+    serialized = c.serialize(items, providers.get(providers.COPILOT))
+    assert "[Assistant tool call]: bash(" in serialized
+    assert "[Tool result]: " + ("z" * 2000) in serialized
+    assert "more characters truncated]" in serialized
+    assert "z" * 2001 not in serialized
