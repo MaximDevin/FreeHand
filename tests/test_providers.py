@@ -693,6 +693,20 @@ def test_openrouter_byok_spend_counts_toward_the_session_limit(tmp_path, stream,
     assert len(srv.requests) == 1
     assert meta(h)["cost_known"] is True
     assert meta(h)["cost_usd"] == pytest.approx(0.00007 + router_fee)
+@pytest.mark.parametrize("piped", [
+    "\x1b[200~\toc_sk_clean\x1b[201~\n",              # what a bracketed paste adds on either side
+    "\x1b[1moc_sk_clean\x1b[0m\n",                    # colour codes a copy out of a terminal carries
+    "oc_sk_clean\r\n",                                 # a CRLF from a pipe
+])
+def test_a_pasted_key_is_saved_without_terminal_escapes(monkeypatch, piped):
+    import io
+    import sys
+
+    from freehand import cli
+    from freehand.runtime import auth
+    monkeypatch.setattr(sys, "stdin", io.StringIO(piped))
+    assert cli.main(["login", "deepseek"]) == 0
+    assert auth.Store().api_keys()["DEEPSEEK_API_KEY"] == "oc_sk_clean"
 
 
 def test_service_presets_configure_chat_sessions(tmp_path, monkeypatch, capsys):
