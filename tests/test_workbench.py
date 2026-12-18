@@ -1,9 +1,13 @@
 """Workbench actions are offline, user-triggered, scoped and recoverable."""
 from __future__ import annotations
 
+import errno
 import json
+import os
 from pathlib import Path
+import select
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -256,6 +260,62 @@ def test_terminal_poll_reads_a_snapshot_when_a_terminal_starts_mid_poll(client):
         wb.terminals.clear()
     assert status == 200, data
     assert data["items"] == [{"id": "first"}]
+def test_terminal_resize_is_ignored_when_the_shell_exits_after_poll(client, monkeypatch):
+    reader_finished = threading.Event()
+    read = workbench.Terminal._read
+
+    def observe_reader(terminal):
+        try:
+            read(terminal)
+        finally:
+            reader_finished.set()
+
+    monkeypatch.setenv("SHELL", "/bin/sh")
+    monkeypatch.setattr(workbench.Terminal, "_read", observe_reader)
+    sid = create(client)
+    status, terminal = post(client, "terminal", sid, action="start")
+    assert status == 200, terminal
+    tid = terminal["id"]
+    term = client.hub.workbench.terminals[tid]
+    poll = term.process.poll
+
+    def exit_after_poll():
+        assert poll() is None
+        os.write(term.fd, b"exit\n")
+        assert reader_finished.wait(5), "The PTY reader did not finish"
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(term.process, "poll", exit_after_poll)
+        status, data = post(client, "terminal", sid, action="resize", id=tid, rows=24, cols=80)
+    assert status == 200, data
+
+
+def test_terminal_input_reports_an_error_if_waiting_to_write_fails(client, monkeypatch):
+    sid = create(client)
+    status, terminal = post(client, "terminal", sid, action="start")
+    assert status == 200, terminal
+    tid = terminal["id"]
+    master = client.hub.workbench.terminals[tid].fd
+    write = os.write
+    select_io = select.select
+
+    def block_input(fd, data):
+        if fd == master:
+            raise BlockingIOError(errno.EAGAIN, "PTY input would block")
+        return write(fd, data)
+
+    def fail_waiting_for_input(readers, writers, errors, *timeout):
+        if master in writers:
+            raise OSError(errno.EIO, "PTY went away")
+        return select_io(readers, writers, errors, *timeout)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "write", block_input)
+        patch.setattr(select, "select", fail_waiting_for_input)
+        status, data = post(client, "terminal", sid, action="input", id=tid, text="hello")
+    assert status == 400, data
+    assert data["error"] == "This terminal has closed."
 
 
 def test_safe_undo_preserves_other_files_and_refuses_same_file_edit(client):
