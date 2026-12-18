@@ -203,3 +203,13 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
     assert stat.S_IMODE(old.stat().st_mode) == 0o700
+def test_login_command_ctrl_c_cancels_quietly(monkeypatch, capsys, isolated_home):
+    from freehand import cli
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(auth, "login", interrupted)
+    assert cli.main(["login", "--no-browser"]) == 130
+    err = capsys.readouterr().err
+    assert "Sign-in cancelled." in err
+    assert "Traceback" not in err
