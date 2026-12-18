@@ -224,6 +224,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "shell_environment_policy": None,
     "send_reasoning": "auto",
     "request_extra": None,
+    "service_tier": None,
     "accounts": None,
     "retry_budget_s": None,
     "request_max_retries": 4,
@@ -243,7 +244,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
                             "or with a ChatGPT sign-in), so the provider routes every turn to the same prompt cache",
         "reasoning_effort": "low | medium | high: reasoning effort of every model call",
         "reasoning_summary": "auto | concise | detailed: ask for reasoning summaries to show the person; null = none",
-        "service_tier": "openai-responses: processing tier sent unchanged, e.g. priority; null = omit the field",
         "speed": "anthropic: fast sends the service's faster processing tier; null = omit the field",
         "progress_updates": "progress instructions and bounded silence reminders; interactive sessions default to true",
         "max_output_tokens": "cap on output tokens per model call; null = no cap",
@@ -270,6 +270,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
                                     "ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
+        "service_tier": "openai-responses: processing tier sent on every request, e.g. \"priority\" or \"flex\"; "
+                        "null = the field is omitted (an explicit tier is forwarded even with a ChatGPT "
+                        "sign-in: the service rejects a tier it does not offer)",
         "retry_budget_s": "optional cap on accumulated retry waits per model call, excluding request time; "
                           "null = use retry counts and keep waiting for a lost network",
         "request_max_retries": "HTTP request retries (0-100, default 4)",
