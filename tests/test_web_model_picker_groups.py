@@ -126,6 +126,28 @@ def test_groups_appear_only_on_the_new_session_page_with_two_or_more_connections
     clean(page)
 
 
+def test_scope_shared_model_to_one_connection(client, chrome_page, monkeypatch):
+    page = chrome_page
+    a, b, c = services(client, monkeypatch)
+    start(page, client, wb.create(client))
+    new_page(page)
+    open_picker(page, 3)
+    page.wait_for("document.querySelectorAll('.model-groups button').length === 6")
+    page.eval(f"""(() => {{
+        const filter = document.querySelector('.pop.models select');
+        filter.value = {json.dumps(c)};
+        filter.dispatchEvent(new Event('change'));
+    }})()""")
+    assert page.eval("document.querySelectorAll('.model-list button').length") == 0
+    assert [g["name"] for g in groups(page)] == ["C"]
+    assert wb.get(client, "connections")[1]["active"] == a
+    page.call("Input.insertText", {"text": "shared"})
+    e2e._press(page, "Enter", 13)
+    page.wait_for("modelNow() === 'shared' && !document.querySelector('.pop.models')")
+    assert wb.get(client, "connections")[1]["active"] == c
+    clean(page)
+
+
 def test_search_filters_the_groups_too(client, chrome_page, monkeypatch):
     page = chrome_page
     a, b, c = services(client, monkeypatch)
