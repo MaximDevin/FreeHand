@@ -314,7 +314,7 @@ def test_persistent_server_timeout_and_closed_stdout_report_mcp_error(tmp_path, 
         assert "wait" in capsys.readouterr().out
         assert cli.main(["mcp", "call", "slow", "wait", "--timeout", "0.5"]) == 1
         # The socket's own timeout is the fraction asked for, reported with its float error (0.4999…).
-        assert re.search(r"slow: no answer from the server in 0\.5\d* seconds", capsys.readouterr().err)
+        assert re.search(r"slow: no answer from the server in 0\.\d+ seconds", capsys.readouterr().err)
         assert mcp._sock_call(socks[0], {"op": "ping"}, timeout=1.0) == {"ok": True}
         assert mcp._sock_call(socks[0], {"op": "ping", "timeout": True}, timeout=1.0) == {"ok": True}
 
