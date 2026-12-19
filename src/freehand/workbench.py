@@ -260,7 +260,7 @@ def git_status(cwd: Path) -> dict:
         entry = dict(line.partition(" ")[::2] for line in block.split("\0") if line)
         if entry.get("worktree"):
             worktrees.append(entry)
-    log = git(root, "log", "-30", "--format=%h%x09%an%x09%ar%x09%s", "--ignore-missing", "HEAD", "--")
+    log = read("log", "-30", "--format=%h%x09%an%x09%ar%x09%s", "--ignore-missing", "HEAD", "--")
     upstream, ahead, behind = "", 0, 0
     try:
         upstream = read("rev-parse", "--abbrev-ref", "@{upstream}").strip()
