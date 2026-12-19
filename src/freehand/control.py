@@ -1271,5 +1271,6 @@ class Controller:
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
-        if key not in ("model", "reasoning_effort"):
+        if key in ("progress_updates", "next_question", "compaction"):
+            # Only the options that are global. A model, an effort, a tier or a speed belong to this session.
             session.save_setting(key, value)
