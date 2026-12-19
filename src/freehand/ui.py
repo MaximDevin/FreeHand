@@ -3919,6 +3919,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             turns, sent = agent.meta["turn"], time.time()
             commit = _headless_record(snaps, task_text)
             try:
+                hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir,
+                                blocking=False)
                 rc = agent.run()
             finally:
                 _headless_finish(snaps, commit)
@@ -3938,6 +3940,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                                                _headless_workdir(session_dir, workdir)))
             turns, sent, at = agent.meta["turn"], time.time(), len(agent.items)
             commit = _headless_record(snaps, message)
+            hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir, blocking=False)
             try:
                 # leaves the session idle, for the next message
                 status, summary = agent.submit(message, on_cancel=stopped)
