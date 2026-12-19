@@ -3591,6 +3591,8 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
     if gw:                                           # every model the gateway serves, whichever API it takes
         return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
+        return [m["slug"] for m in session.list_gateway_models(
+            providers.api_key(str(gw.get("api_key_env") or "")), str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
                                             "a model ID, like google/gemini-4-neon or claude-opus-5-5.")
