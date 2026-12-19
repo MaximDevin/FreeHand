@@ -24,7 +24,8 @@ IMAGE_MAX_BYTES = 8_000_000  # an image bigger than this is left out of the HTML
 
 def journal(d: Path) -> Iterator[dict[str, Any]]:
     try:
-        stream = (d / "log" / "journal.jsonl").open(encoding="utf-8")
+        # A crash can cut the last line inside a multi-byte character; the torn line then fails json.loads.
+        stream = (d / "log" / "journal.jsonl").open(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return
     with stream:
