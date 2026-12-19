@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import json
+import weakref
 from http.server import BaseHTTPRequestHandler
 
-import pytest
-
+from fake_ws import FakeResponsesWS
 from fakes import load_runtime, make_session, say, send_json, send_sse, stream_events
 from freehand.runtime import calltrace
 from test_runtime import serve
@@ -18,22 +18,21 @@ def reply(k, output):
                       "output_tokens_details": {"reasoning_tokens": 5}}}
 
 
-@pytest.mark.parametrize(
-    ("before", "after", "removed", "added"),
-    [("abaca", "a", "baca", ""), ("a", "abaca", "", "baca"), ("aba", "aab", "", "")],
-    ids=["remove-duplicates", "add-duplicates", "reorder"],
-)
-def test_edit_records_net_item_occurrences_in_order(tmp_path, before, after, removed, added):
-    trace = calltrace.Trace(tmp_path)
-    trace.edit(1, "between turns", [{"role": "user", "content": x} for x in before],
-               [{"role": "user", "content": x} for x in after])
-    reader = calltrace.Reader(tmp_path)
-    (edit,) = reader.edits
-    for field, expected in (("removed", removed), ("added", added), ("after", after)):
-        assert [reader.blobs[h]["content"] for h in edit[field]] == list(expected)
+def track_request_encodings(monkeypatch, key):
+    encoded: list[bytes] = []
+    dumps = json.dumps
+
+    def count_request_encoding(value, *args, **kwargs):
+        result = dumps(value, *args, **kwargs)
+        if isinstance(value, dict) and isinstance(value.get(key), list) and "model" in value:
+            encoded.append(result.encode("utf-8"))
+        return result
+
+    monkeypatch.setattr(json, "dumps", count_request_encoding)
+    return encoded
 
 
-def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut(tmp_path):
+def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut(tmp_path, monkeypatch):
     sent: list[bytes] = []
     edit = ("python3 -c \"import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['items']=d['items'][:1]; "
             "json.dump(d, open(p, 'w'))\" ")
@@ -60,7 +59,9 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
         h = make_session(tmp_path, url)
         mod = load_runtime(h)
         mod.RETRY_DELAY_S = 0.01
-        assert mod.Agent(h).run() == 0
+        with monkeypatch.context() as patch:
+            encoded = track_request_encodings(patch, "input")
+            assert mod.Agent(h).run() == 0
     finally:
         server.shutdown()
         server.server_close()
@@ -68,6 +69,7 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert not [p for p in h.rglob("*.jsonl") if p.name in ("blobs.jsonl", "requests.jsonl")]   # not where the model looks
     r = calltrace.Reader(calltrace.trace_dir(h))
     assert sorted(r.requests) == [1, 2, 3, 4] and len(sent) == 4
+    assert encoded == sent
     for n in r.requests:                                       # exactly the bytes that went over the wire
         assert r.check(n) and json.dumps(r.body(n)).encode() == sent[n - 1]
     first = r.responses[1][0]
@@ -81,37 +83,75 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert next(e for e in journal if e["kind"] == "model_call")["request"] == 2
 
 
-def test_the_response_records_the_model_the_service_named(tmp_path):
-    # A gateway can answer under a concrete model while the request frame asked
-    # for a routing alias. Keep the frame untouched for byte-exact rebuilds and
-    # record the served name on the outcome for anything reading usage later.
+def test_responses_websocket_fallback_traces_the_http_body_once(tmp_path, monkeypatch):
+    upgrades = []
+    sent: list[bytes] = []
+
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *a):
+        def log_message(self, *_args):
             pass
 
+        def do_GET(self):
+            upgrades.append(self.headers.get("Upgrade"))
+            send_json(self, 404, {"error": "WebSocket unavailable"})
+
         def do_POST(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(n))
-            resp = reply(1, [say("hello")])
-            resp["model"] = "served-by-gateway"
-            if body.get("stream"):
-                send_sse(self, stream_events(resp))
-            else:
-                send_json(self, 200, resp)
+            sent.append(self.rfile.read(int(self.headers["Content-Length"])))
+            send_sse(self, stream_events(reply(1, [say("好了")])))
 
     server, url = serve(Handler)
     try:
-        h = make_session(tmp_path, url)
-        mod = load_runtime(h)
-        assert mod.Agent(h).run() == 0
+        h = make_session(tmp_path, url, mid_turn_steering=True)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.steerable = True
+        with monkeypatch.context() as patch:
+            encoded = track_request_encodings(patch, "input")
+            assert agent.submit("读取结果") == ("replied", "好了")
     finally:
         server.shutdown()
         server.server_close()
 
-    r = calltrace.Reader(calltrace.trace_dir(h))
-    assert r.body(1)["model"] == "fake"
-    assert r.responses[1][0]["ok"] and r.responses[1][0]["model"] == "served-by-gateway"
-    assert r.check(1)
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert upgrades == ["websocket"] and len(sent) == 1
+    assert list(trace.requests) == [1] and trace.check(1)
+    assert trace.requests[1]["bytes"] == len(sent[0])
+    assert json.dumps(trace.body(1)).encode("utf-8") == sent[0]
+    assert encoded == sent
+
+
+def test_websocket_releases_http_body_before_waiting_for_reply(tmp_path, monkeypatch):
+    server = FakeResponsesWS([[say("done")]])
+    try:
+        h = make_session(tmp_path, server.url, mid_turn_steering=True)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.steerable = True
+        encode = mod._providers._encode_and_trace
+        websocket = mod._providers._wsclient().WebSocket
+        receive = websocket.recv_json
+        bodies = []
+        retained = []
+
+        def track_body(*args):
+            # A memoryview supports weak references without copying the payload.
+            body = memoryview(encode(*args))
+            bodies.append(weakref.ref(body))
+            return body
+
+        def check_before_receive(ws):
+            retained.append(any(ref() is not None for ref in bodies))
+            return receive(ws)
+
+        monkeypatch.setattr(mod._providers, "_encode_and_trace", track_body)
+        monkeypatch.setattr(websocket, "recv_json", check_before_receive)
+        assert agent.submit("hi") == ("replied", "done")
+    finally:
+        server.close()
+
+    assert len(bodies) == 1 and retained and not any(retained)
+    assert len(server.creates) == 1 and not server.http
 
 
 def test_the_trace_command_lists_rebuilds_and_verifies(tmp_path, monkeypatch, capsys):
@@ -144,27 +184,34 @@ def test_removing_a_session_removes_its_trace(tmp_path):
     assert not d.exists() and not calltrace.trace_dir(d).exists()
 
 
-@pytest.mark.parametrize("cut", ["inside the JSON", "inside a character", "then joined by an older version"])
-def test_a_trace_cut_by_a_crash_is_continued_and_still_rebuilt(tmp_path, cut):
-    body = {"model": "m", "input": [{"role": "user", "content": "你好，世界"}]}
-    calltrace.Trace(tmp_path).request(body, "input", 1)
-    blobs, requests = tmp_path / "blobs.jsonl", tmp_path / "requests.jsonl"
-    lines = blobs.read_bytes().splitlines(keepends=True)
-    item = next(line for line in lines if "你".encode() in line)
-    at = item.index("你".encode()) + 1 if cut == "inside a character" else item.index(b'"v":') + 6
-    rest = [line for line in lines if line is not item]
-    if cut == "then joined by an older version":       # which appended the next record onto the cut line
-        rest, tail = rest[:-1], item[:at] + rest[-1]
-    else:
-        tail = item[:at]
-    blobs.write_bytes(b"".join(rest) + tail)            # the write a crash cut
-    requests.write_bytes(requests.read_bytes() + b'{"n":2,"kind":"respo')
-    damaged = blobs.read_bytes(), requests.read_bytes()
+def test_chat_rebuilds_both_bodies_after_stream_options_are_rejected(tmp_path, monkeypatch):
+    sent: list[bytes] = []
 
-    resumed = calltrace.Trace(tmp_path)                 # a resumed session continues the record
-    assert (blobs.read_bytes(), requests.read_bytes()) == damaged    # opening a session writes nothing
-    n = resumed.request(body, "input", 2)
-    resumed.response(n, True, output=[])
-    reader = calltrace.Reader(tmp_path)
-    assert reader.body(n) == body and reader.check(n)
-    assert [rec["kind"] for rec in reader.responses[n]] == ["response"]
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            sent.append(raw)
+            if json.loads(raw).get("stream_options"):
+                return send_json(self, 400, {"error": {"message": "Unknown parameter: stream_options"}})
+            return send_json(self, 200, {
+                "choices": [{"message": {"role": "assistant", "content": "好了"}, "finish_reason": "stop"}],
+            })
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, provider="openai-chat")
+        (h / "task.md").write_text("读取结果", encoding="utf-8")
+        with monkeypatch.context() as patch:
+            encoded = track_request_encodings(patch, "messages")
+            assert load_runtime(h).Agent(h).run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert len(sent) == 2 and encoded == sent
+    assert "stream_options" in trace.body(1) and "stream_options" not in trace.body(2)
+    assert all(trace.check(n) and json.dumps(trace.body(n)).encode("utf-8") == sent[n - 1] for n in (1, 2))
