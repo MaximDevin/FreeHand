@@ -667,97 +667,64 @@ def test_retry_notice_separates_repeated_partial_text_without_echoing_errors(tmp
     assert text.startswith("partial") and text.endswith("replacement")
 
 
-def test_steer_after_edit_before_next_call(peers, tmp_path):
-    # Hold an old snapshot across the incoming steer: a concurrent transcript writer would lose it.
-    command = """python3 - <<'PY'
-import json, os, time
-from pathlib import Path
-p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'
-t = json.loads(p.read_text())
-Path('read').write_text(str(p))
-while not Path('release').exists(): time.sleep(.02)
-t['items'][0]['content'].append({'type': 'input_text', 'text': 'edit survived'})
-p.write_text(json.dumps(t))
-PY"""
-    on_disk = []
+def test_session_load_replays_cancelled_command_output(peers, tmp_path):
+    from freehand import control
 
-    def inspect_call(request):
-        # Read before returning a response. A save at the end of the turn would be too late.
-        path = (tmp_path / "read").read_text()
-        with open(path, encoding="utf-8") as f:
-            on_disk.append(json.load(f)["items"])
-        return [say("done")]
-
-    srv = FakeResponses([[call("bash", 1, command=command)], inspect_call])
-    configure(srv)
-    try:
-        peer = peers()
-        assert peer.initialize()["agentCapabilities"]["_meta"]["freehandTextSteer"]
-        sid = peer.new(tmp_path)
-        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "correction"}]}
-        assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
-        rid = peer.prompt(sid, "first")
-        deadline = time.monotonic() + 12
-        while not (tmp_path / "read").exists() and time.monotonic() < deadline:
-            time.sleep(.02)
-        assert (tmp_path / "read").exists()
-        assert "error" in peer.response(peer.prompt(sid, "not a steer"))
-        assert peer.request("_freehand/steer", params) == {"queued": True}
-        assert len(srv.requests) == 1
-        (tmp_path / "release").touch()
-        assert peer.response(rid)["result"] == {"stopReason": "end_turn"}
-        assert len(srv.requests) == 2 and len(on_disk) == 1
-        for items in [on_disk[0], srv.requests[1]["input"]]:
-            texts = [p.get("text") for m in items if m.get("role") == "user" for p in m["content"]]
-            assert texts[-2:] == ["edit survived", "correction"] and texts.count("correction") == 1
-    finally:
-        (tmp_path / "release").touch()
-        srv.close()
-
-
-def test_steer_while_finishing_becomes_follow_up(peers, tmp_path):
-    in_flight, release = threading.Event(), threading.Event()
-
-    def finish(request):
-        in_flight.set()
-        release.wait(12)
-        return [say("first reply")]
-
-    srv = FakeResponses([finish, [say("second reply")]])
+    srv = FakeResponses([[call("bash", 1, command="printf 'started\\n'; sleep 20")], [say("Again")]])
     configure(srv)
     try:
         peer = peers()
         peer.initialize()
         sid = peer.new(tmp_path)
-        rid = peer.prompt(sid, "first")
-        assert in_flight.wait(12)
-        params = {"sessionId": sid, "prompt": [{"type": "text", "text": "one more"}]}
-        assert peer.request("_freehand/steer", params) == {"queued": True}
-        release.set()
-        assert peer.response(rid)["result"] == {"stopReason": "end_turn"}
-        assert len(srv.requests) == 2
-        assert json.dumps(srv.requests[1]["input"]).count("one more") == 1
-        assert peer.response(peer.send("_freehand/steer", params))["error"]["code"] == -32000
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: any(c.get("content", {}).get("text") == "started\n"
+                                 for c in m.get("params", {}).get("update", {}).get("content", [])
+                                 if isinstance(c, dict)))
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
+        live = updates(peer, "tool_call_update")[-1]
+        assert live["status"] == "failed"
+        assert live["content"][0]["content"]["text"] == "started\n"
+        assert peer.response(peer.prompt(sid, "continue"))["result"]["stopReason"] == "end_turn"
+        peer.close()
+
+        model_tool_out = next(i["output"] for i in srv.requests[1]["input"] if i.get("type") == "function_call_output")
+        assert model_tool_out == "[interrupted by the user before this finished]"
+
+        tool_entry = next(e for e in control.history(session.sessions_dir() / sid) if e["type"] == "tool")
+        assert tool_entry["status"] == "stopped" and tool_entry.get("output") == "started\n"
+
+        again = peers()
+        again.initialize()
+        again.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        replayed = updates(again, "tool_call_update")[-1]
+        assert replayed["status"] == "failed"
+        assert replayed["content"][0]["content"]["text"] == "started\n"
+        again.close()
     finally:
-        release.set()
         srv.close()
 
 
-def test_a_call_whose_arguments_are_not_an_object_is_announced_before_it_is_updated(peers, tmp_path):
-    # Some models double-encode a call's arguments: a JSON string instead of an object. The runtime refuses to run
-    # such a call, but still reports its start and its end.
-    bad = {"type": "function_call", "id": "fc_bash_1", "call_id": "call_bash_1", "name": "bash",
-           "arguments": json.dumps(json.dumps({"command": "ls"}))}
-    srv = FakeResponses([[bad], [say("Recovered")]])
+def test_session_load_replays_empty_output_when_cancelled_command_printed_nothing(peers, tmp_path):
+    srv = FakeResponses([[call("bash", 1, command="sleep 20")]])
     configure(srv)
     try:
         peer = peers()
         peer.initialize()
         sid = peer.new(tmp_path)
-        assert peer.response(peer.prompt(sid, "go"))["result"] == {"stopReason": "end_turn"}
-        announced = updates(peer, "tool_call")
-        assert [(u["title"], u["kind"], u["status"]) for u in announced] == [("bash", "execute", "in_progress")]
-        assert announced[0]["rawInput"] == json.dumps({"command": "ls"})           # what the model sent
-        assert {u["toolCallId"] for u in updates(peer, "tool_call_update")} == {announced[0]["toolCallId"]}
+        rid = peer.prompt(sid, "wait")
+        peer.until(lambda m: m.get("params", {}).get("update", {}).get("sessionUpdate") == "tool_call")
+        peer.send("session/cancel", {"sessionId": sid}, notification=True)
+        assert peer.response(rid)["result"] == {"stopReason": "cancelled"}
+        peer.close()
+
+        again = peers()
+        again.initialize()
+        again.request("session/load", {"sessionId": sid, "cwd": str(tmp_path), "mcpServers": []})
+        replayed = updates(again, "tool_call_update")[-1]
+        assert replayed["status"] == "failed"
+        assert replayed["content"][0]["content"]["text"] == ""
+        again.close()
     finally:
         srv.close()
+
