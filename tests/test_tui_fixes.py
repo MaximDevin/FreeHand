@@ -940,3 +940,17 @@ def test_the_model_list_is_kept_and_fetched_again_behind_it_when_old(monkeypatch
     ui.warm_models(other)
     wait_until(lambda: ui.models_key(other) in ui._models_seen, what="the warm fetch")
     assert len(calls) == 3
+
+
+def test_a_drag_follows_the_pointer_while_output_arrives():
+    log = tui.ScreenLog()
+    for i in range(20):
+        log.write(f"line {i:02d}\n")
+    log.view(10)                                   # a frame is drawn: top == 10
+    log.press(5, 0)
+    anchor = log.sel[0][0]
+    for i in range(20, 25):                         # the agent prints while the button is held
+        log.write(f"line {i:02d}\n")
+    log.view(10)                                   # top is now 15
+    log.drag(5, 0)                                 # the mouse has not moved: still screen row 5
+    assert anchor == log.sel[1][0] == 15, "the drag end stays on the line under the pointer"

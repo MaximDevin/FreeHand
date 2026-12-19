@@ -365,6 +365,9 @@ class ScreenLog:
     def press(self, row: int, col: int) -> None:
         with self.lock:
             at = (self.top + row, col)
+            # The row is kept with the press: while output arrives the log grows and top moves, so the same
+            # screen row is a different line later; a drag must follow the pointer, not the incoming lines.
+            self._drag = (row, self.top, self.offset)
             last, self._pressed = self._pressed, (time.time(), at)
             self.sel, self.word = (at, at), False
             if self._pressed[0] - last[0] < 0.4 and last[1] == at and at[0] < len(self.lines):
@@ -385,7 +388,16 @@ class ScreenLog:
                 self.offset += 1
             elif row >= self.height - 1 and self.offset:
                 self.offset -= 1
-            self.sel = (self.sel[0], (self.top + max(0, min(row, self.height - 1)), col))
+            row = max(0, min(row, self.height - 1))
+            if getattr(self, "_drag", None) is not None:
+                # The line under the pointer at the press, moved only by the pointer and by scrolling: lines
+                # appended meanwhile push the content up, and the selection must not slide under a still mouse.
+                row0, top0, offset0 = self._drag
+                line = top0 + row0 + (row - row0) - (self.offset - offset0)
+                line = max(0, min(line, self._count() - 1))
+            else:
+                line = self.top + row
+            self.sel = (self.sel[0], (line, col))
         self.on_change()
 
     def release(self) -> None:
