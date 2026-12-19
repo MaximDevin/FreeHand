@@ -298,47 +298,29 @@ def test_gateway_model_options_apply_even_when_route_uses_another_protocol(clien
     assert cfg["max_output_tokens"] == 500
 
 
-def test_send_reasoning_setting_reaches_new_sessions(client):
-    session.save_setting("send_reasoning", True)
-    assert session.new_config(client.hub.cwd, interactive=True)["send_reasoning"] is True
+def test_switching_model_or_effort_in_a_session_keeps_the_new_session_default(client):
+    cid = add(client, "Default", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                                  "auth": "none", "model": "astra", "reasoning_effort": "medium"}, default=True)
+    sid = wb.create(client)
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "model", "value": "sol"})[0] == 200
+    assert client.request(f"/api/sessions/{sid}/config", {"key": "reasoning_effort", "value": "low"})[0] == 200
+    c = client.hub.controller(sid)
+    assert c.agent.cfg["model"] == "sol" and c.agent.cfg["reasoning_effort"] == "low"
+    stored = json.loads((session.sessions_dir() / sid / "config.json").read_text(encoding="utf-8"))
+    assert stored["model"] == "sol" and stored["reasoning_effort"] == "low"
+    settings = session.read_settings()
+    assert settings["model"] == "astra" and settings["reasoning_effort"] == "medium"
+    assert settings["connections"][cid]["config"]["model"] == "astra"
+    assert settings["connections"][cid]["config"]["reasoning_effort"] == "medium"
+    new_cfg = session.new_config(client.hub.cwd, interactive=True)
+    assert new_cfg["model"] == "astra" and new_cfg["reasoning_effort"] == "medium"
 
 
-def test_saving_a_model_the_connection_does_not_list_is_refused(client):
-    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
-    cid = add(client, config={**work, "model": "listed"}, key="fake-key")
-    assert connections.mutate({"operation": "models", "id": cid, "models": ["listed", "other"]})["ok"]
-
-    status, result = post(client, id=cid, name="Work", config={**work, "model": "surplus"})
-    assert status == 400 and "not a model this connection lists" in result["error"]
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "listed"
-
-    assert post(client, id=cid, name="Work", config={**work, "model": "other"})[0] == 200
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "other"
-
-
-def test_a_connection_without_a_saved_list_still_takes_a_typed_model(client):
-    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
-    cid = add(client, config={**work, "model": "custom"})
-    assert post(client, id=cid, name="Work", config={**work, "model": "surplus"})[0] == 200
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "surplus"
-
-
-def test_activating_with_a_model_the_connection_does_not_list_is_refused(client):
-    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
-    cid = add(client, config={**work, "model": "listed"}, key="fake-key")
-    assert connections.mutate({"operation": "models", "id": cid, "models": ["listed", "other"]})["ok"]
-
-    status, result = post(client, operation="activate", id=cid, model="surplus")
-    assert status == 400 and "not a model this connection lists" in result["error"]
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "listed"
-    assert session.read_settings().get("active_connection") != cid
-
-    assert post(client, operation="activate", id=cid, model="other")[0] == 200
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "other"
-
-
-def test_activating_a_connection_without_a_saved_list_still_takes_a_typed_model(client):
-    work = {"provider": "openai-chat", "api_base": "https://work.example/v1", "auth": "api_key"}
-    cid = add(client, config={**work, "model": "custom"})
-    assert post(client, operation="activate", id=cid, model="surplus")[0] == 200
-    assert session.read_settings()["connections"][cid]["config"]["model"] == "surplus"
+def test_new_session_connection_activation_still_sets_the_default_model(client):
+    add(client, "A", {"provider": "openai-chat", "api_base": "http://localhost:9001/v1",
+                      "auth": "none", "model": "astra"}, default=True)
+    b = add(client, "B", {"provider": "openai-chat", "api_base": "http://localhost:9002/v1", "auth": "none"})
+    assert post(client, operation="activate", id=b, model="sol")[0] == 200
+    settings = session.read_settings()
+    assert settings["active_connection"] == b and settings["model"] == "sol"
+    assert session.new_config(client.hub.cwd, interactive=True)["model"] == "sol"

@@ -1218,9 +1218,8 @@ class Controller:
                 "path": str(self.dir / "transcript.json")}
 
     def configure(self, key: str, value: Any) -> None:
-        """The model, the reasoning effort, or the provider's fast mode of this session (the model and effort also
-        for new ones). Chosen while the model works, it is set when the turn is over: a turn does not change model
-        halfway."""
+        """A model, reasoning effort, or global option for this session. Chosen while the model works, it is set when
+        the turn is over: a turn does not change model halfway."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
@@ -1267,9 +1266,5 @@ class Controller:
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
-        if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
-        elif key in ("service_tier", "speed"):
-            pass                                      # /fast changes this conversation, not new ones
-        else:
+        if key not in ("model", "reasoning_effort"):
             session.save_setting(key, value)
