@@ -99,11 +99,11 @@ def test_openrouter_app_attribution_headers_follow_the_request_host(tmp_path, mo
     real_post = providers._post
     local = urllib.parse.urlsplit(srv.url)
 
-    def stay_local(agent, url, headers, body, read_stream):
+    def stay_local(agent, url, headers, body, read_stream, **kwargs):
         parts = urllib.parse.urlsplit(url)
         if parts.hostname != local.hostname:
             url = urllib.parse.urlunsplit((local.scheme, local.netloc, parts.path, parts.query, ""))
-        return real_post(agent, url, headers, body, read_stream)
+        return real_post(agent, url, headers, body, read_stream, **kwargs)
 
     monkeypatch.setattr(providers, "_post", stay_local)
     try:
