@@ -1564,6 +1564,7 @@ class Interactive:
         self.queue_lock = threading.RLock()
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
         self.send_now_requested = False
+        self.queued_labels: list[list[str] | None] = []
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
         self.pastes: dict[int, str] = {}
@@ -1601,6 +1602,31 @@ class Interactive:
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self.terminal_title.select_session(session_dir)
 
+    def _pop_queued(self, index: int) -> tuple[str, list[str] | None]:
+        """Remove a queued entry and its attachment labels."""
+        popped = self.queued.pop(index)
+        labels = self.queued_labels.pop(index)
+        if popped not in self.queued:
+            self.sent_as.pop(popped, None)
+        return popped, labels
+
+    def _pop_queued_match(self, model_text: str) -> tuple[str | None, list[str] | None]:
+        """Pop the oldest queued entry matching *model_text* (leaves !command injections alone)."""
+        index = next((i for i, text in enumerate(self.queued)
+                      if self.sent_as.get(text, text) == model_text), None)
+        if index is None:
+            return None, None
+        return self._pop_queued(index)
+
+    @staticmethod
+    def _decode_parts(parts: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
+        decoded: list[tuple[str, bytes]] = []
+        for part in parts:
+            url = str(part.get("image_url") or "")
+            if "," in url:
+                decoded.append(("image", base64.b64decode(url.split(",", 1)[1])))
+        return decoded
+
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
             images = queued_images(data.get("images") or [])
@@ -1609,8 +1635,10 @@ class Interactive:
             if images:
                 data = {**data, "attachments": [f"image · {size_text(len(raw))}" for _, raw in images]}
             with self.queue_lock:
-                if self.queued:
-                    self.queued.pop(0)
+                popped, labels = self._pop_queued_match(str(data.get("text", "")))
+            if popped or labels:
+                data = {**data, **({"text": popped.strip() or str(data.get("text", ""))} if popped else {}),
+                        **({"labels": labels} if labels else {})}
         if kind == "model_call":
             self._said, self._said_at = "", len(self.agent.items)
         elif kind == "stream" and data.get("event") == "response.output_text.delta":
@@ -1721,13 +1749,16 @@ class Interactive:
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
             first = text.splitlines()[0] if text else ""
-            note = " · at the next step"
+            labels = self.queued_labels[n] if n < len(self.queued_labels) else None
+            img = f" · {len(labels)} image{'s' if len(labels) != 1 else ''}" if labels else ""
+            note = f"{img} · at the next step"
+            # Both hints only where the line fits: the margin covers the prompt and the rule before the text.
             take = " · ↑ takes it back"
             send = " · ctrl-x ctrl-s sends now"
             room = width - tui.get_cwidth(first) - len(note) - 26
-            if n == len(self.queued) - 1 and len(take) + len(send) <= room:                   # only where it fits
+            if n == len(self.queued) - 1 and len(take) + len(send) <= room:
                 note += take + send
-            elif n == len(self.queued) - 1 and len(take) <= room:
+            elif n == len(self.queued) - 1 and room >= 0:              # the hint itself may overrun a little
                 note += take
             out += [("class:rule", "\n" + PIPE + "  "), ("class:accent", "↳ "),
                     ("class:dim", tui.fit(first, max(width - 8 - len(note), 12)) + note)]
@@ -2136,10 +2167,13 @@ class Interactive:
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
-                parts = [image_part(raw) for _, raw in images]
+                for note in problems:
+                    self.renderer.info(Text(note, style="warn"))
+                parts = [part for _, data in images if (part := image_part(data))]
                 self.queued.append(text)
                 self.sent_as[text] = model_text
-                self.agent.queue_message(model_text, [p for p in parts if p])
+                self.queued_labels.append(labels or None)
+                self.agent.queue_message(model_text, parts)
                 return None
         self.renderer.user(stripped, labels)
         for note in problems:
@@ -2216,38 +2250,34 @@ class Interactive:
                 while message:
                     sent = self.send(message, attached)
                     attached = []
-                    if sent:
-                        with self.queue_lock:
-                            send_now_finished = self.send_now_requested
-                            self.send_now_requested = False
-                            leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                            if leftovers:
-                                self.queued.clear()
-                        if send_now_finished:
-                            self.agent.reset_cancel()             # the turn already ended: the late cancel is spent
-                        message = "\n\n".join(leftovers) if leftovers else None
-                        if message:
-                            self.renderer.user(message)
-                        continue
                     with self.queue_lock:
                         send_now = self.send_now_requested
-                        if send_now:
-                            pending = self.agent.take_inbox()
-                            queued = list(self.queued)
-                            self.queued.clear()
-                            self.send_now_requested = False
-                            typed = []
-                            for expanded in pending:
-                                index = next((i for i, typed_text in enumerate(queued)
-                                              if self.sent_as.get(typed_text, typed_text) == expanded), None)
-                                typed.append(queued.pop(index) if index is not None else expanded)
-                            self.sent_as.clear()
-                            message = "\n\n".join(pending) if pending else None
-                            shown = "\n\n".join(typed)
+                        if sent or send_now:
+                            # Follow-ups that arrived after the model's last step: the next turn, with their
+                            # attachments (send-now takes them all, a finished turn one at a time).
+                            pending = self.agent.take_pending(None if send_now else 1)
+                            if sent:
+                                self.send_now_requested = False
+                        else:
+                            pending = []
+                        typed = []
+                        for expanded, _ in pending:
+                            index = next((i for i, typed_text in enumerate(self.queued)
+                                          if self.sent_as.get(typed_text, typed_text) == expanded), None)
+                            typed.append(self.queued.pop(index) if index is not None else expanded)
+                        if pending:
+                            self.queued_labels = self.queued_labels[len(pending):]
+                            if not self.queued:
+                                self.sent_as.clear()
+                        message = "\n\n".join(text for text, _ in pending) or None
+                        attached = self._decode_parts([part for _, parts in pending for part in parts])
+                    if sent and send_now:
+                        self.agent.reset_cancel()             # the turn already ended: the late cancel is spent
+                    if message:
+                        self.renderer.user("\n\n".join(typed))
+                        continue
                     if not send_now:
                         break
-                    if message:
-                        self.renderer.user(shown)
             finally:
                 with self.queue_lock:
                     self.send_now_requested = False
@@ -2271,6 +2301,7 @@ class Interactive:
                 index = next((i for i, text in enumerate(queued) if self.sent_as.get(text, text) == message), None)
                 restored.append(queued.pop(index) if index is not None else message)
             self.sent_as.clear()
+            self.queued_labels.clear()
             if restored:
                 self.renderer.info(Text("Not sent: " + " / ".join(t.splitlines()[0][:60] for t in restored)
                                         + " · back in the input", style="dim"))
@@ -2300,8 +2331,9 @@ class Interactive:
         with self.queue_lock:
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
+            popped, _ = self._pop_queued(-1)
             self.refresh()
-            return self.queued.pop()
+            return popped
 
     def notify(self, elapsed: float, status: str) -> None:
         """After a turn longer than 30 s: the terminal bell, or a macOS notification with "notify": "system"."""
