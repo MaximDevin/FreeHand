@@ -96,7 +96,8 @@ def isolated_home(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     from freehand import session
     for spec in session.SERVICES.values():                    # a real key in the environment must not reach a test
-        monkeypatch.delenv(spec["api_key_env"], raising=False)
+        if spec.get("api_key_env"):                           # a sign-in-only preset (Vertex) has none
+            monkeypatch.delenv(spec["api_key_env"], raising=False)
     # naming a session takes a model call of its own, which scripted fake servers do not expect; tests of it turn it on
     monkeypatch.setattr("freehand.session.auto_titles", lambda: False)
     # nor a model list fetched ahead of a picker (the tests of it turn it on); each test starts with none kept

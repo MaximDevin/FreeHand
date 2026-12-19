@@ -1245,16 +1245,17 @@ def test_web_e2e_fast_toggles_the_responses_tier_from_the_composer(tmp_path, iso
             _press(chrome_page, "Enter", 13)
             chrome_page.wait_for(check)
         assert chrome_page.eval("document.body.innerText.includes('Fast mode: on')")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        srv.close()
+
+
 def test_web_e2e_jobs_panel_lists_commands_and_detached_logs(tmp_path, isolated_home, chrome_page):
     # Live browser: the model runs a detached-feeling command, and the Jobs tab shows it with its log tail.
     srv = FakeResponses([[call("bash", 1, command="nohup echo hi > hi.log 2>&1 &")], [say("started")]])
-    httpd, hub = server.make_server(tmp_path, 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    httpd = _serve_page(tmp_path, srv, chrome_page)
     try:
-        session.save_setting("api_base", srv.url)
-        session.set_trust(tmp_path, True)
-        chrome_page.navigate(server.address(httpd, hub))
-        chrome_page.wait_for("Boolean(view.overview && view.overview.version)")
         chrome_page.eval("""(() => {
             const inp = document.getElementById('input');
             inp.value = 'start it';
