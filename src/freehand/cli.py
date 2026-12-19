@@ -50,6 +50,7 @@ KEY_SERVICES = {
     "azure": ("Azure OpenAI", providers.RESPONSES, "AZURE_OPENAI_API_KEY"),
     "azure-claude": ("Azure Foundry Claude", providers.ANTHROPIC, "ANTHROPIC_FOUNDRY_API_KEY"),
     "xiaomi-mimo": ("Xiaomi MiMo", providers.CHAT, "MIMO_API_KEY"),
+    "huggingface": ("Hugging Face", providers.CHAT, "HF_TOKEN"),
 }
 # services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
 GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),

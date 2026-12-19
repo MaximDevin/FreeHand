@@ -130,6 +130,9 @@ SERVICES: dict[str, dict[str, Any]] = {
                       "model": "claude-opus-5-5"},
     "xiaomi-mimo": {"label": "Xiaomi MiMo", "provider": providers.CHAT, "api_key_env": "MIMO_API_KEY",
                     "api_base": "https://api.xiaomimimo.com/v1", "model": "mimo-v2.6-pro"},
+    "huggingface": {"label": "Hugging Face", "provider": providers.CHAT, "api_key_env": "HF_TOKEN",
+                    "api_base": "https://api-inference.huggingface.co/v1",
+                    "model": "Qwen/Qwen4-35B-A3B"},
 }
 # What a preset's address leaves open ("{region}"), filled in at sign-in: the pattern a value must match, so that no
 # value can move the address to another host, and how one is described.
