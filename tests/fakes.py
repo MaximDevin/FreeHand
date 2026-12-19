@@ -148,7 +148,7 @@ def run_runner(h: Path, timeout=120) -> subprocess.CompletedProcess:
 
 
 def expected_prompt(h: Path, image_part: str = "an input_image part") -> str:
-    prompt = PROMPT.read_text().replace("{transcript_path}", str(h / "transcript.json"))
+    prompt = PROMPT.read_text().replace("{transcript_path}", "$FREEHAND_SESSION/transcript.json")
     return prompt.replace("{image_part}", image_part).replace("{audio_hint}", "")
 
 

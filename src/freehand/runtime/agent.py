@@ -969,14 +969,15 @@ class Agent:
         except FileNotFoundError:
             raw = b"You are a coding agent.\n"
             p.write_bytes(raw)
-        # The prompt names the transcript by its real path, wherever this session lives, and an image in the words of
-        # the API whose format transcript.json is in.
+        # The prompt names the transcript as $FREEHAND_SESSION/transcript.json (which bash always has) so it stays
+        # byte-identical across sessions and provider prefix caches can hit; an image in the words of the API whose
+        # format transcript.json is in.
         audio = ""
         if self.provider.name == _providers.RESPONSES and self.cfg.get("model") == "gpt-6.3-astra":
             audio = (" To hear a clip, add an input_audio part with an inline audio_url "
                      "(data:audio/wav;base64,...) to a user message in that file.")
         self.prompt = (raw.decode("utf-8").replace("{audio_hint}", audio)
-                       .replace("{transcript_path}", str(self.h / "transcript.json"))
+                       .replace("{transcript_path}", "$FREEHAND_SESSION/transcript.json")
                        .replace("{image_part}", self.provider.image_part))
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
