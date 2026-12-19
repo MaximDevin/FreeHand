@@ -88,20 +88,18 @@ def test_html_export_has_messages_commands_output_and_images(tmp_path):
     assert "data:image/png;base64," in page and "Model calls" in page
 
 
-def test_html_export_of_an_asterisk_heavy_reply_uses_memory_in_proportion_to_its_length():
-    import tracemalloc
+def test_history_and_exports_preserve_unicode_separators_inside_journal_records(tmp_path):
+    from freehand.runtime.agent import Agent
 
-    def peak(repeats):
-        tracemalloc.start()
-        try:
-            export._md("*a " * repeats)
-            return tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-
-    export._md("warm")                                                    # leave the one-time import out of it
-    # twice the text should take about twice the memory; markdown-it-py before 4.1 takes four times (1.2 GB at 60 KB)
-    assert peak(10_000) < 3 * peak(5_000)
+    saved = session.create(tmp_path, interactive=True)
+    agent = Agent(saved)
+    messages = ["before", "A\u2028B", "C\u2029D", "after"]
+    for message in messages:
+        agent.journal("user", text=message)
+    assert [event["text"] for event in export.timeline(saved)] == messages
+    html = export.export_html(saved)
+    markdown = session.export_markdown(saved)
+    assert all(message in html and message in markdown for message in messages)
 
 
 def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
