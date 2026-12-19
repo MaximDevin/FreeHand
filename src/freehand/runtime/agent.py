@@ -2138,8 +2138,6 @@ class Agent:
                 self._sleep(RETRY_DELAY_S)
                 continue
             empty_replies = 0
-            if progress is not None:
-                progress.observe(reply)
             response_start = len(self.items)
             self.items.extend(new_items)
             if resp.get("status") == "incomplete":
