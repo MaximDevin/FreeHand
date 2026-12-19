@@ -45,7 +45,8 @@ function browser(render = false) {
     drawHistory(events) { visible = Array.from(events); },
     show(event) { shown.push(event); visible.push(event); if (event.state) view.state = event.state; },
     document: { querySelector() { return null; },
-      createDocumentFragment: () => ({ children: [], querySelectorAll: () => [] }) },   // no menu is open over the page
+      createDocumentFragment: () => ({ children: [], appendChild(n) { this.children.push(n); },
+                                      querySelectorAll: () => [] }) },   // no menu is open over the page
     dialog: { open: false }, notice() {}, guard: (fn) => (...args) => fn(...args),
     addEventListener() {}, backlog: { at: -1 },
     // the page's motion, which this stand-in for it does without
