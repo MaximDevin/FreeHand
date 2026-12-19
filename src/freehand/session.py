@@ -128,6 +128,8 @@ SERVICES: dict[str, dict[str, Any]] = {
     "vertex-claude": {"label": "Vertex AI Claude", "provider": providers.ANTHROPIC, "auth": "google",
                       "api_base": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global",
                       "model": "claude-opus-5-5"},
+    "xiaomi-mimo": {"label": "Xiaomi MiMo", "provider": providers.CHAT, "api_key_env": "MIMO_API_KEY",
+                    "api_base": "https://api.xiaomimimo.com/v1", "model": "mimo-v2.6-pro"},
 }
 # What a preset's address leaves open ("{region}"), filled in at sign-in: the pattern a value must match, so that no
 # value can move the address to another host, and how one is described.

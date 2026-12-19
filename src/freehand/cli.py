@@ -49,6 +49,7 @@ KEY_SERVICES = {
     "bedrock-openai": ("Bedrock (OpenAI API)", providers.CHAT, "AWS_BEARER_TOKEN_BEDROCK"),
     "azure": ("Azure OpenAI", providers.RESPONSES, "AZURE_OPENAI_API_KEY"),
     "azure-claude": ("Azure Foundry Claude", providers.ANTHROPIC, "ANTHROPIC_FOUNDRY_API_KEY"),
+    "xiaomi-mimo": ("Xiaomi MiMo", providers.CHAT, "MIMO_API_KEY"),
 }
 # services that take the person's Google Cloud sign-in instead of a key: `login` only names the project
 GOOGLE_SERVICES = {"vertex": ("Google Vertex AI", providers.CHAT),
