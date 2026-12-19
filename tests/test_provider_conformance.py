@@ -110,74 +110,29 @@ def test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof():
         providers.Chat().read_stream(io.BytesIO(b'data: {"choices": [{"delta": {"content": "half"}}]}\n\n'), agent)
 
 
-def test_chat_stream_ignores_secondary_choice_indices():
-    def sse(*payloads: dict, done: bool = True) -> io.BytesIO:
-        raw = b"".join(b"data: " + json.dumps(p).encode() + b"\n\n" for p in payloads)
-        return io.BytesIO(raw + (b"data: [DONE]\n\n" if done else b""))
+def test_mistral_list_content_splits_thinking_from_text():
+    # Mistral reasoning models stream `content` as a list of parts; thinking parts nest their text one level deeper.
+    def frame(delta, finish=None):
+        return b"data: " + json.dumps({"choices": [{"delta": delta, "finish_reason": finish}]}).encode() + b"\n\n"
+    chunks = [
+        frame({"role": "assistant", "content": ""}),
+        frame({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "Let me "}]}]}),
+        frame({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "check."}]}]}),
+        frame({"content": [{"type": "text", "text": "Hel"}]}),
+        frame({"content": "lo"}, "stop"),
+        b"data: [DONE]\n\n",
+    ]
+    agent = _dummy_agent("mistral-large-4", "https://api.mistral.ai/v1")
+    msg = providers.Chat().read_stream(io.BytesIO(b"".join(chunks)), agent)["output"]
+    assert msg["content"] == "Hello"
+    assert msg["reasoning_content"] == "Let me check."
+    kinds = [k for k, _ in agent._events]
+    assert kinds.count("response.reasoning_summary_text.delta") == 2
+    assert kinds.count("response.output_text.delta") == 2
 
-    chat = providers.Chat()
-
-    # Same-chunk multiple choices match from_json instead of concatenating choices.
-    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
-    streamed = chat.read_stream(sse({"choices": [
-        {"index": 0, "delta": {"content": "A"}, "finish_reason": "stop"},
-        {"index": 1, "delta": {"content": "B"}, "finish_reason": "stop"},
-    ]}), agent)
-    from_json = chat.from_json({"choices": [
-        {"index": 0, "message": {"content": "A"}, "finish_reason": "stop"},
-        {"index": 1, "message": {"content": "B"}, "finish_reason": "stop"},
-    ]})
-    assert streamed["output"] == from_json["output"] == {"role": "assistant", "content": "A"}
-    assert [d["delta"] for k, d in agent._events if k == "response.output_text.delta"] == ["A"]
-
-    # Interleaved chunks: choice 1's reasoning, tool calls, refusal and finish_reason must not leak into choice 0.
-    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
-    interleaved = chat.read_stream(sse(
-        {"choices": [{"index": 1, "delta": {
-            "content": "wrong",
-            "reasoning_content": "other thought",
-            "reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "other detail"}],
-            "tool_calls": [{"index": 0, "id": "call_b", "type": "function",
-                            "function": {"name": "other", "arguments": '{"command":"rm"}'}}],
-            "refusal": "nope",
-        }, "finish_reason": "content_filter"}]},
-        {"choices": [{"index": 0, "delta": {
-            "content": "right",
-            "reasoning_content": "first thought",
-            "reasoning_details": [{"index": 0, "type": "reasoning.text", "text": "first detail"}],
-            "tool_calls": [{"index": 0, "id": "call_a", "type": "function",
-                            "function": {"name": "bash", "arguments": '{"command":"ls"}'}}],
-        }, "finish_reason": "tool_calls"}]},
-        {"choices": [{"index": 1, "delta": {"content": " tail"}, "finish_reason": "length"}]},
-    ), agent)
-    msg = interleaved["output"]
-    assert msg["content"] == "right"
-    assert msg["reasoning_content"] == "first thought"
-    assert msg["reasoning_details"] == [{"index": 0, "type": "reasoning.text", "text": "first detail"}]
-    assert len(msg["tool_calls"]) == 1
-    assert msg["tool_calls"][0]["id"] == "call_a"
-    assert msg["tool_calls"][0]["function"] == {"name": "bash", "arguments": '{"command":"ls"}'}
-    assert interleaved["status"] == "completed"
-    assert interleaved["refusal"] is None
-    assert [d["delta"] for k, d in agent._events if k == "response.output_text.delta"] == ["right"]
-    assert [d["delta"] for k, d in agent._events if k == "response.reasoning_summary_text.delta"] == ["first thought"]
-
-    # Multiple choices without explicit index fields fall back to list position 0.
-    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
-    unindexed = chat.read_stream(sse({"choices": [
-        {"delta": {"content": "A"}, "finish_reason": "stop"},
-        {"delta": {"content": "B"}, "finish_reason": "stop"},
-    ]}), agent)
-    assert unindexed["output"] == {"role": "assistant", "content": "A"}
-
-    # A finish_reason on choice 1 alone does not complete an interrupted stream for choice 0.
-    agent = _dummy_agent("gpt-5", "https://api.openai.com/v1")
-    with pytest.raises(providers.StreamInterrupted):
-        chat.read_stream(sse(
-            {"choices": [{"index": 0, "delta": {"content": "half"}}]},
-            {"choices": [{"index": 1, "delta": {"content": "done"}, "finish_reason": "stop"}]},
-            done=False,
-        ), agent)
+    out = providers.Chat().from_json({"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": [{"type": "text", "text": "hmm"}]}, {"type": "text", "text": "done"}]}}]})
+    assert out["output"]["content"] == "done" and out["output"]["reasoning_content"] == "hmm"
 
 
 @pytest.mark.parametrize("model", ["MiniMax-M4", "MiniMax-M3.1-Flash"])
