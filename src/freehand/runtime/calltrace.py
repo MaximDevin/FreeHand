@@ -109,7 +109,7 @@ class Trace:
             keep += 1
         if encoded_body is None:
             sent = {**body, key: mark_cache_points(body.get(key) or [], cache_points)} if cache_points else body
-            encoded_body = json.dumps(sent).encode("utf-8")
+            encoded_body = json.dumps(sent, ensure_ascii=False).encode("utf-8", "backslashreplace")
         self.n += 1
         self._write({"n": self.n, "kind": "request", "ts": round(time.time(), 3), "turn": turn,
                      "frame": self.put({k: HOLE if k == key else v for k, v in body.items()}), "key": key,
@@ -206,7 +206,8 @@ class Reader:
         return frame
 
     def check(self, n: int) -> bool:
-        return _sha(json.dumps(self.body(n)).encode("utf-8")) == self.requests[n]["sha"]
+        rebuilt = json.dumps(self.body(n), ensure_ascii=False).encode("utf-8", "backslashreplace")
+        return _sha(rebuilt) == self.requests[n]["sha"]
 
     def output(self, n: int) -> list[Any] | None:
         for rec in self.responses.get(n, []):

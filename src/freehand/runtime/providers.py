@@ -769,7 +769,8 @@ def _hook_httpx_sockets(client: Any, tracker: _SocketTracker) -> None:
 
 
 def _encode_and_trace(agent: Any, body: dict[str, Any], trace_key: str | None) -> bytes:
-    encoded_body = json.dumps(body).encode("utf-8")
+    # Compact UTF-8 instead of \u escapes: a multilingual prompt is then half the size or less on the wire.
+    encoded_body = json.dumps(body, ensure_ascii=False).encode("utf-8", "backslashreplace")
     if trace_key is not None:
         agent.sending(body, trace_key, encoded_body=encoded_body)
     return encoded_body

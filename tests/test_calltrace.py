@@ -71,7 +71,7 @@ def test_requests_are_rebuilt_exactly_failures_kept_and_edits_name_what_they_cut
     assert sorted(r.requests) == [1, 2, 3, 4] and len(sent) == 4
     assert encoded == sent
     for n in r.requests:                                       # exactly the bytes that went over the wire
-        assert r.check(n) and json.dumps(r.body(n)).encode() == sent[n - 1]
+        assert r.check(n) and json.dumps(r.body(n), ensure_ascii=False).encode() == sent[n - 1]
     first = r.responses[1][0]
     assert not first["ok"] and first["status"] == 503 and "overloaded" in first["error"]
     assert r.requests[2]["keep"] == r.requests[2]["items"] and r.requests[2]["add"] == []   # the retry: same list
@@ -116,7 +116,7 @@ def test_responses_websocket_fallback_traces_the_http_body_once(tmp_path, monkey
     assert upgrades == ["websocket"] and len(sent) == 1
     assert list(trace.requests) == [1] and trace.check(1)
     assert trace.requests[1]["bytes"] == len(sent[0])
-    assert json.dumps(trace.body(1)).encode("utf-8") == sent[0]
+    assert json.dumps(trace.body(1), ensure_ascii=False).encode("utf-8") == sent[0]
     assert encoded == sent
 
 
@@ -214,4 +214,5 @@ def test_chat_rebuilds_both_bodies_after_stream_options_are_rejected(tmp_path, m
     trace = calltrace.Reader(calltrace.trace_dir(h))
     assert len(sent) == 2 and encoded == sent
     assert "stream_options" in trace.body(1) and "stream_options" not in trace.body(2)
-    assert all(trace.check(n) and json.dumps(trace.body(n)).encode("utf-8") == sent[n - 1] for n in (1, 2))
+    assert all(trace.check(n) and json.dumps(trace.body(n), ensure_ascii=False).encode("utf-8") == sent[n - 1]
+               for n in (1, 2))
