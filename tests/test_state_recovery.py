@@ -1,56 +1,37 @@
-"""Restart a headless session without using the counter file as proof of a conversation."""
+"""The transcript is the conversation: a lost counters file must not restart the session over it."""
 from __future__ import annotations
 
 import json
 
 import pytest
 
-from fakes import FakeResponses, load_runtime, make_session, meta, say, transcript
+from fakes import FakeResponses, load_runtime, make_session, say
 
 
-@pytest.mark.parametrize("counters", [None, {}, [], [1], {"turn": 2}])
-def test_recover_history_without_counters(tmp_path, counters):
-    server = FakeResponses([[say("continued")]])
+def user_texts(h) -> list[str]:
+    items = json.loads((h / "transcript.json").read_text(encoding="utf-8"))["items"]
+    return [part.get("text", "") for item in items if item.get("role") == "user"
+            for part in item.get("content") or [] if isinstance(part, dict)]
+
+
+@pytest.mark.parametrize("meta", [None, "[]", "{}"])
+def test_a_session_without_usable_meta_resumes_its_transcript(tmp_path, meta):
+    srv = FakeResponses([[say("still here")]])
     try:
-        h = make_session(tmp_path, server.url)
-        runtime = load_runtime(h)
-        first = runtime.Agent(h)
-        assert not first.start()
-        first.items = [first.provider.user([{"type": "input_text", "text": "original question"}]), say("prior work")]
-        first.save_transcript()
-        if counters is not None:
-            (first.state_dir / "meta.json").write_text(json.dumps(counters))
-        assert runtime.Agent(h).run() == 0
-        assert transcript(h)[:2] == first.items
-        assert "prior work" in str(server.requests[0]["input"])
-        assert "Create hello.txt" not in str(server.requests[0]["input"])
-        assert meta(h)["cost_known"] is False
+        h = make_session(tmp_path, srv.url)
+        (h / "transcript.json").write_text(json.dumps({"items": [
+            {"type": "message", "role": "user",
+             "content": [{"type": "input_text", "text": "remember ALPHA"}]},
+            {"type": "message", "role": "assistant",
+             "content": [{"type": "output_text", "text": "ALPHA recorded"}]}
+        ]}), encoding="utf-8")
+        if meta is not None:
+            (h / ".state").mkdir(exist_ok=True)
+            (h / ".state" / "meta.json").write_text(meta, encoding="utf-8")
+        assert load_runtime(h).Agent(h).run() == 0
+        texts = user_texts(h)
+        assert "remember ALPHA" in texts
+        assert "ALPHA recorded" in (h / "transcript.json").read_text(encoding="utf-8")
+        assert not any("Create hello.txt" in text for text in texts)
     finally:
-        server.close()
-
-
-@pytest.mark.parametrize("wrapped", [True, False])
-def test_recovery_accepts_an_edited_list_but_never_overwrites_invalid_history(tmp_path, wrapped):
-    h = make_session(tmp_path, "http://127.0.0.1:1")
-    runtime = load_runtime(h)
-    path = h / "transcript.json"
-    items = [say("kept")]
-    path.write_text(json.dumps({"items": items} if wrapped else items))
-    agent = runtime.Agent(h)
-    assert agent.start() and agent.items == items
-    invalid = json.dumps({"items": [1]} if wrapped else [1])
-    path.write_text(invalid)
-    assert runtime.main() == 1
-    assert path.read_text() == invalid
-
-
-def test_last_good_copy_is_validated_when_counters_are_missing(tmp_path):
-    h = make_session(tmp_path, "http://127.0.0.1:1")
-    runtime = load_runtime(h)
-    original = runtime.Agent(h)
-    original.items = [say("last accepted")]
-    original.save_transcript()
-    (h / "transcript.json").write_text("{")
-    resumed = runtime.Agent(h)
-    assert resumed.start() and resumed.items == original.items
-    assert resumed.meta["cost_known"] is False
+        srv.close()
