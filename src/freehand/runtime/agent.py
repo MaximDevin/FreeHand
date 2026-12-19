@@ -1531,7 +1531,6 @@ class Agent:
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
         m["last_context_tokens"] = context if type(context) is int and context > 0 else inp
-        m["last_context_tokens"] = inp
         latency = round(float(resp.get("_latency_s") or 0), 3)
         if not self._compacting:
             # A compaction summary is invisible work: it must not pass as the reply's speed.
