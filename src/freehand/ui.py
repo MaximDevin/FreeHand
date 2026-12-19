@@ -2343,6 +2343,7 @@ class Interactive:
         if self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
+        hooks.run_event("pre_turn", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd, blocking=False)
         t0 = time.time()
 
         def post_turn(status: str, elapsed: float) -> None:
@@ -3890,6 +3891,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 _headless_finish(snaps, commit)
                 if agent.meta["turn"] > turns:          # it ran: a busy refusal is no message to rewind to
                     _headless_message(session_dir, task_text, 0, commit, sent)
+            hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir, blocking=False)
+            rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
@@ -3911,6 +3914,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 _headless_finish(snaps, commit)
                 if agent.meta["turn"] > turns:          # it ran: a busy refusal is no message to rewind to
                     _headless_message(session_dir, message, at, commit, sent)
+            hooks.run_event("pre_turn", {"session": session_dir.name, "cwd": str(workdir)}, cwd=workdir, blocking=False)
+            status, summary = agent.submit(message)       # leaves the session idle, for the next message
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc))

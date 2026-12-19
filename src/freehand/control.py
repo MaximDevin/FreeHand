@@ -813,6 +813,7 @@ class Controller:
         elif self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
         self.mcp_refresh = None
+        hooks.run_event("pre_turn", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd, blocking=False)
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
