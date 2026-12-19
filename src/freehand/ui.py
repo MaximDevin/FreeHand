@@ -2375,6 +2375,7 @@ class Interactive:
                 send_now = self.send_now_requested
             if not send_now:
                 self.return_pending()
+            post_turn("interrupted", time.time() - t0)
             return False
         except SessionBusy as exc:
             ready.wait()
