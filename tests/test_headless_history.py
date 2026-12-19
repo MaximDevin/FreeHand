@@ -4,7 +4,6 @@ from __future__ import annotations
 import io
 import json
 
-import pytest
 from rich.console import Console
 
 from fakes import FakeResponses, make_session, say
@@ -43,8 +42,8 @@ def test_a_headless_turn_refused_as_busy_leaves_no_message_record(tmp_path):
     h = make_session(tmp_path, "http://127.0.0.1:1")
     holder = Agent(h)
     with holder._session_lock():
-        with pytest.raises(Exception, match="already running"):
-            ui.run_headless(h, console=Console(file=io.StringIO()), message="not this one")
+        # A busy refusal is a startup error (exit 2), not a traceback, so a JSON run still ends with its result.
+        assert ui.run_headless(h, console=Console(file=io.StringIO()), message="not this one") == (2, "")
     assert not (h / "messages.json").exists()
 
 

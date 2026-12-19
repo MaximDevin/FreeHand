@@ -617,7 +617,7 @@ def ask_trust(cwd: Path) -> bool | None:
 
 
 def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = False, *, cont: bool = False,
-              resume: str | None = None, agent: str | None = None) -> int:
+              resume: str | None = None, fork: bool = False, agent: str | None = None) -> int:
     """Headless: one task, activity on stderr, the model's final reply on stdout. With *cont* or *resume* the
     task is the next message of an earlier session; *fork* goes on in a copy of it; `-` reads the task from
     standard input."""
@@ -646,6 +646,10 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
             d = found[0]["path"]
         else:
             print("No earlier session in this directory; starting a new one.", file=sys.stderr)
+    if d is not None and fork:                          # --fork: go on in a copy; the session picked stays as it was
+        before = d.name
+        d = session.fork(d)
+        print(f"Forked {before} into {d.name}.", file=sys.stderr)
     chosen: dict[str, str] | None = None
     if agent:
         chosen = next((a for a in session.agents(cwd, session.trust(cwd) is True) if a["name"] == agent), None)
@@ -1544,7 +1548,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     if args.task is not None:
         return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume,
-                         agent=args.agent)
+                         fork=args.fork, agent=args.agent)
     return run_interactive(cwd, args, overrides)
 
 if __name__ == "__main__":
