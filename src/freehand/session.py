@@ -144,8 +144,7 @@ PLACES = {"region": (re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}"), "a region name
           "resource": (re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"), "a resource name like my-resource"),
           "project": (re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]"), "a Google Cloud project ID like my-project")}
 # Built-in context windows. Ordinary sessions prefer the cache in models.json.
-CONTEXT_WINDOWS = {"gpt-6.3-astra": 1050000,  # developers.openai.com/api/docs/models/gpt-6.3-astra
-                   # GET /v1/models on the ChatGPT plan, 2026-10-11
+CONTEXT_WINDOWS = {# GET /v1/models on the ChatGPT plan, 2026-10-11
                    "gpt-6.2-astra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.1-terra": 1050000,
                    "gpt-6.1-sol": 500000, "gpt-6-astra": 272000, "gpt-6-sol": 272000, "gpt-6-luna": 272000,
                    "gpt-5.6-sol": 272000, "gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000,
