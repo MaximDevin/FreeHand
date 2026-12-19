@@ -195,7 +195,7 @@ def bash_output(entry: dict[str, Any]) -> str:
     if not path:
         return ""
     try:
-        text = Path(str(path)).read_text(encoding="utf-8", errors="replace")
+        text = read_output_text(Path(str(path)))
     except (OSError, ValueError):
         return ""
     command = entry["args"].get("command")
