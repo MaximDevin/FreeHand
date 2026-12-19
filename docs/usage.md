@@ -22,6 +22,7 @@ freehand acp              # ACP v1 over stdio for editors and other clients (see
 freehand web              # the same sessions in a browser window (see below)
 freehand mcp              # MCP servers: list, add (--persistent for long-lived stdio), remove (see below)
 freehand sessions         # list (--all), `sessions export <id> [-o page.html]`, `sessions rm <id>`
+freehand trace            # what each model call of a session was sent and got back
 freehand stats            # token use over the last 7 days, next to Codex and Claude Code from their local logs
 freehand doctor           # offline environment and security self-check (no API calls)
 freehand gc               # reclaim disk space under ~/.freehand (--days 30, --dry-run)
@@ -413,6 +414,21 @@ in `log/journal.jsonl`. Freehand skips refreshes when prices are unknown or the 
 stops refreshing that request on a miss or error. It also stops if the next read would use up the savings or exceed
 `max_cost_usd`. Set `cache_keepalive_s` to `0` or `null` to turn it off, or `cache_keepalive_max` to limit refreshes
 per command.
+## Tracing a session
+
+`freehand trace` shows every model call of a session here, or of the session whose ID (a unique prefix) you name:
+one row per request with its turn, how many items the transcript held, how many of them were new, and the outcome,
+with a line for each context edit the model made. The first line summarizes the session: requests, how many failed,
+context edits and the size of the trace on disk. A session started by a build older than the one that introduced
+the trace has none, and the command says so rather than showing an empty table.
+
+`freehand trace <id> --request N` prints request N exactly as it was sent, as JSON; `-o <file>` writes it there
+instead. `freehand trace <id> --verify` rebuilds every request from the transcript and checks each one against the
+hash recorded beside it, which is how a transcript the model edited can be shown to still produce the requests that
+were sent.
+
+The trace is written under the session's own directory (`~/.freehand/sessions/`, see [Files](#files)). It holds the
+full text of every request, so treat it like the transcript.
 
 ## Prices
 
