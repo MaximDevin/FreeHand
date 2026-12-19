@@ -1033,6 +1033,12 @@ def _raise_chat_top(err: Any, choices: Any) -> None:
         extra = ", ".join(notes)
         body["message"] = f"{text} ({extra})" if text else extra
     raise StreamFailure(body.get("code") or body.get("type"), json.dumps({"error": body}))
+# * OpenRouter uses HTTP-Referer for app rankings and displays the title and category.
+_OPENROUTER_APP_HEADERS = {
+    "HTTP-Referer": "https://github.com/microsoft/FreeHand",
+    "X-OpenRouter-Title": "Freehand",
+    "X-OpenRouter-Categories": "cli-agent",
+}
 
 
 class Chat:
@@ -1224,8 +1230,10 @@ class Chat:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
+        host = (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower()
+        if "openrouter.ai" in host:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
+            headers.update(_OPENROUTER_APP_HEADERS)
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         agent.sending(body, "messages")
