@@ -71,6 +71,7 @@ subscripts and superscripts: `$$x^2 + y^2 = z^2$$` appears as `x² + y² = z²`.
 | Key | What it does |
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
+| Ctrl-X Ctrl-S (or Enter on empty input) | with messages waiting, stop the turn and send them plus the draft now |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
